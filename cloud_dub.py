@@ -1,0 +1,1306 @@
+"""Bulut dublyaj: Groq Whisper (nutq->matn) + Groq LLM/Azure/Google (tarjima) + ElevenLabs/edge-tts (ovoz).
+
+numpy, librosa, pydub, faster-whisper KERAK EMAS — Termux va kuchsiz serverlar uchun.
+Har bir personaj ovozi YIN F0 + kontekst bilan ajratiladi, ElevenLabs kaliti bo'lsa klonlanadi,
+bo'lmasa har bir personajga alohida pitch/tembr beriladi. Asl nutq kesilib, fon tovushi saqlanadi.
+"""
+import asyncio
+import importlib.util
+import json
+import logging
+import math
+import os
+import subprocess
+import threading
+import sys
+import urllib.request
+import wave
+from array import array
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Callable
+
+import aiohttp
+
+import config as cfg
+from pipeline import (
+    MAX_SPEEDUP,
+    VOICES,
+    _tts_all,
+    build_vocal_remove_filter,
+    normalize_tts_text,
+    probe_duration,
+    run,
+    split_words_to_segments,
+    tempo_filter,
+)
+
+GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_LLM_FALLBACKS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+LAST_TRANSLATOR = {"engine": ""}      # oxirgi tarjimani qaysi dvigatel qilgani (log va /tts panel uchun)
+_tls = threading.local()               # parallel ishlarda har bir ish o'z tarjima yorlig'ini ko'radi
+
+
+def current_translator() -> str:
+    return getattr(_tls, "translator", "")
+
+
+def _note_translator(label: str):
+    _tls.translator = label
+    LAST_TRANSLATOR["engine"] = label
+    logging.info("TARJIMA: %s", label)
+    try:
+        import db
+        db.set_setting("last_translator", label)
+    except Exception:
+        pass
+ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
+SR = 24000  # dublyaj treki chastotasi
+
+_LANG_NAMES = {
+    "uz": (
+        "natural spoken Uzbek as real people in Uzbekistan talk in films and TV series "
+        "(jonli so'zlashuv o'zbek tili, Latin script, standard apostrophe ' in o' and g'). "
+        "Rules: (1) NEVER translate word by word and never copy the source sentence structure - say what an Uzbek "
+        "would naturally say in that situation; (2) choose 'sen' (friends, family, young people, anger) or 'siz' "
+        "(strangers, elders, bosses, politeness) by the relationship and keep it consistent for each pair of characters; "
+        "(3) spell out ALL numbers, years, percentages and prices in Uzbek words ('yigirma besh', 'yuz foiz'); "
+        "(4) render idioms by meaning, not literally ('xo'p', 'voy', 'qo'ysangiz-chi', 'jin ursin', 'bo'ldi'); "
+        "(5) write foreign names the way Uzbeks say them ('Jon', 'Maykl', 'Elis'); (6) no English or Russian words, "
+        "no bureaucratic or bookish phrasing; (7) keep the emotion with punctuation (! ? ... ,) because the voice engine "
+        "reads punctuation as intonation, and use short natural sentences; (8) no brackets, no stage directions, no quotes around speech"
+    ),
+    "ru": "natural spoken Russian film dialogue (spell out all numbers and symbols in words, never leave non-Russian words)",
+}
+
+
+# ---------- 0. Video tahlili va bir martalik audio ajratish ----------
+def probe_media(video: str) -> dict:
+    """Bitta ffprobe chaqiruvida video/audio davomiyligi, start_time va kanallar sonini qaytaradi."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "format=duration:stream=codec_type,start_time,duration,channels",
+         "-of", "json", video],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    info = json.loads(out)
+    streams = info.get("streams") or []
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    fmt_dur = float((info.get("format") or {}).get("duration") or 0.0)
+    v_dur = float((v_stream or {}).get("duration") or 0.0) or fmt_dur
+    return {
+        "dur": v_dur,
+        "has_a": a_stream is not None,
+        "v_start": float((v_stream or {}).get("start_time") or 0.0),
+        "a_start": float((a_stream or {}).get("start_time") or 0.0),
+        "channels": int((a_stream or {}).get("channels") or 2),
+    }
+
+
+def probe_video(video: str) -> tuple[float, bool]:
+    """Video davomiyligi va audio oqim borligini qaytaradi."""
+    m = probe_media(video)
+    return m["dur"], m["has_a"]
+
+
+def has_audio(video: str) -> bool:
+    """Videoda audio oqim bor-yo'qligini tekshiradi."""
+    return probe_media(video)["has_a"]
+
+
+def _read_s16le(path: Path) -> array:
+    raw_bytes = path.read_bytes()
+    if len(raw_bytes) % 2:
+        raw_bytes = raw_bytes[:-1]
+    a = array("h")
+    a.frombytes(raw_bytes)
+    if sys.byteorder == "big":
+        a.byteswap()
+    return a
+
+
+def _rms(samples: array) -> float:
+    if not samples:
+        return 0.0
+    return math.sqrt(sum(v * v for v in samples) / len(samples))
+
+
+def extract_audio(
+    video: str,
+    mp3_out: str,
+    pcm_raw_out: Path,
+    v_start: float = 0.0,
+    a_start: float = 0.0,
+    channels: int = 2,
+) -> tuple[array, bool, float]:
+    """Bitta ffmpeg o'tishda video boshiga tekislangan STT MP3, 8 kHz vokal PCM va stereo yon nisbatini chiqaradi."""
+    delta = a_start - v_start
+    align = ""
+    if delta > 0.015:
+        ms = int(round(delta * 1000))
+        align = f"adelay={ms}:all=1,"
+    elif delta < -0.015:
+        align = f"atrim=start={-delta:.4f},asetpts=PTS-STARTPTS,"
+
+    side_raw = pcm_raw_out.with_name("side8k.raw")
+    mid_raw = pcm_raw_out.with_name("mid8k.raw")
+    cmd = ["ffmpeg", "-y", "-i", video]
+    if channels >= 2:
+        fc = (
+            f"[0:a]{align}aresample=16000,asplit=3[s_stt][s_mid][s_side];"
+            "[s_stt]aformat=sample_rates=16000:channel_layouts=mono[out_stt];"
+            "[s_mid]pan=mono|c0=0.5*c0+0.5*c1,aresample=8000,asplit=2[out_mid_full][m_bp];"
+            "[m_bp]highpass=f=75,lowpass=f=650[out_f0];"
+            "[s_side]pan=mono|c0=0.5*c0-0.5*c1,highpass=f=140,lowpass=f=5500,aresample=8000[out_side]"
+        )
+        cmd += [
+            "-filter_complex", fc,
+            "-map", "[out_stt]", "-c:a", "libmp3lame", "-b:a", "32k", mp3_out,
+            "-map", "[out_f0]", "-f", "s16le", str(pcm_raw_out),
+            "-map", "[out_mid_full]", "-f", "s16le", str(mid_raw),
+            "-map", "[out_side]", "-f", "s16le", str(side_raw),
+        ]
+    else:
+        fc = (
+            f"[0:a]{align}aresample=16000,aformat=sample_rates=16000:channel_layouts=mono,asplit=2[out_stt][m_bp];"
+            "[m_bp]aresample=8000,highpass=f=75,lowpass=f=650[out_f0]"
+        )
+        cmd += [
+            "-filter_complex", fc,
+            "-map", "[out_stt]", "-c:a", "libmp3lame", "-b:a", "32k", mp3_out,
+            "-map", "[out_f0]", "-f", "s16le", str(pcm_raw_out),
+        ]
+    run(cmd)
+    f0_pcm = _read_s16le(pcm_raw_out)
+    has_stereo_side = False
+    side_ratio = 0.0
+    if channels >= 2 and side_raw.exists() and mid_raw.exists():
+        mid_rms = _rms(_read_s16le(mid_raw)[::4])
+        side_rms = _rms(_read_s16le(side_raw)[::4])
+        side_ratio = side_rms / max(mid_rms, 1.0)
+        has_stereo_side = side_rms > 45.0 and side_ratio > 0.035
+    return f0_pcm, has_stereo_side, side_ratio
+
+
+def load_pcm8k(video: str, wd: Path) -> array:
+    """Videodan 8 kHz mono 16-bit PCM massivini o'qiydi."""
+    raw = wd / "p8k.raw"
+    run(["ffmpeg", "-y", "-i", video, "-vn", "-ac", "1", "-ar", "8000",
+         "-af", "highpass=f=75,lowpass=f=650", "-f", "s16le", str(raw)])
+    return _read_s16le(raw)
+
+
+# ---------- 1. Nutq -> matn (Groq Whisper, so'z vaqt belgilari bilan) ----------
+def transcribe(mp3: str) -> list[tuple[float, float, str]]:
+    """Groq Whisper API orqali MP3 audio fayldan aniq vaqt belgili segmentlarni oladi."""
+    key = cfg.get("groq_api_key")
+    if not key:
+        raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)")
+
+    async def go():
+        form = aiohttp.FormData()
+        form.add_field("model", cfg.get("groq_model") or "whisper-large-v3-turbo")
+        form.add_field("response_format", "verbose_json")
+        form.add_field("timestamp_granularities[]", "segment")
+        form.add_field("timestamp_granularities[]", "word")
+        with open(mp3, "rb") as f:
+            form.add_field("file", f, filename="audio.mp3", content_type="audio/mpeg")
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
+                async with s.post(GROQ_STT_URL, headers={"Authorization": f"Bearer {key}"}, data=form) as r:
+                    if r.status != 200:
+                        raise RuntimeError(f"Groq {r.status}: {(await r.text())[:200]}")
+                    return await r.json()
+
+    data = asyncio.run(go())
+    segs = [
+        (float(x["start"]), float(x["end"]), x["text"].strip())
+        for x in (data.get("segments") or [])
+        if (x.get("text") or "").strip()
+    ]
+    if not segs and (data.get("text") or "").strip():
+        segs = [(0.0, max(probe_duration(mp3), 0.5), data["text"].strip())]
+    return split_words_to_segments(data.get("words") or [], segs)
+
+
+# ---------- 2. Professional tarjima + personajlarni ajratish (Gemini -> Groq LLM -> Azure -> Google) ----------
+def dub_system_prompt(target: str) -> str:
+    """Barcha LLM tarjimonlar (Gemini, Groq) uchun bir xil professional ko'rsatma."""
+    lang_desc = _LANG_NAMES.get(target, target)
+    return (
+        f"You are an award-winning film dubbing scriptwriter and native-level editor translating dialogue into {lang_desc}. "
+        "The lines are consecutive speech of ONE video, in order: use the whole conversation to understand who talks to whom, "
+        "the mood and the story, fix obvious speech-recognition mistakes silently, and keep names and terms consistent. "
+        "Every translation must sound like a real person speaking, never like a machine translation. "
+        "Keep each line short enough to be spoken naturally within its 'sec' duration WITHOUT rushing: "
+        "never exceed 'max_chars' characters (shorten by dropping fillers and rephrasing, keep the meaning and the emotion). "
+        "If 'prev' is given it is the already translated end of the previous part: continue in the same style and register. "
+        "If 'brief' is given (synopsis, characters, 'sen'/'siz' register per pair, glossary, recognition fixes) follow it STRICTLY: "
+        "same name spelling, same register, same glossary terms in every line. "
+        "Write natural spoken Uzbek in Latin script (not literary/bookish), write every number in words, no digits, no brackets. "
+        "Each input item includes acoustic pitch hints ('hz' in Hz and 'ag': 'm', 'f', or '?'). "
+        "Identify both speaker gender 'g' ('m' or 'f') AND a consistent character ID 'spk' "
+        "(e.g. 'M1', 'M2', 'F1', 'F2') across lines using dialogue context, pronouns/names, turn-taking, and pitch 'hz' "
+        "('ag' is measured from the real audio and is usually right; set 'g' equal to 'ag' unless the text clearly proves the speaker's gender — names, titles, pronouns). "
+        "Never assign a female voice to a male character or vice versa, and never flip a character's gender on a single short/emotional line. "
+        "Return strict JSON: "
+        "{\"translations\": [{\"i\": <int>, \"t\": \"<translated text>\", \"g\": \"m\"|\"f\", \"spk\": \"M1\"}]} "
+        "with the exact same indices 'i' for every input item."
+    )
+
+
+async def _groq_llm_chunk(
+    session: aiohttp.ClientSession,
+    key: str,
+    model: str,
+    target: str,
+    lines: list[dict],
+    context: list[str] | None = None,
+) -> list[tuple[str, str | None, str | None]]:
+    sys_prompt = dub_system_prompt(target)
+    user_obj: dict = {"lines": lines}
+    if context:
+        user_obj["prev"] = context[-4:]
+    payload = {
+        "model": model,
+        "temperature": 0.25,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": json.dumps(user_obj, ensure_ascii=False)},
+        ],
+    }
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    async with session.post(GROQ_CHAT_URL, headers=headers, json=payload) as r:
+        if r.status != 200:
+            raise RuntimeError(f"Groq LLM {r.status}: {(await r.text())[:200]}")
+        data = await r.json()
+    content = data["choices"][0]["message"]["content"]
+    parsed = json.loads(content)
+    items = parsed.get("translations") if isinstance(parsed, dict) else parsed
+    if not isinstance(items, list):
+        raise ValueError("LLM JSON format mismatch")
+    by_idx = {}
+    for x in items:
+        if isinstance(x, dict) and "i" in x and "t" in x:
+            g_raw = str(x.get("g") or "").strip().lower()
+            g = "male" if g_raw.startswith("m") else ("female" if g_raw.startswith("f") else None)
+            spk_raw = str(x.get("spk") or "").strip().upper()
+            spk = spk_raw if spk_raw else None
+            by_idx[int(x["i"])] = (str(x["t"]).strip(), g, spk)
+    out = [by_idx.get(item["i"], ("", None, None)) for item in lines]
+    if any(not v[0] for v in out):
+        raise ValueError("Incomplete LLM translation chunk")
+    return out
+
+
+CPS_UZ = 14.0  # tabiiy o'zbekcha nutq tezligi: soniyasiga ~14 harf (TTS ni tezlashtirmasdan)
+
+
+def char_budget(seconds: float) -> int:
+    return max(12, int(seconds * CPS_UZ))
+
+
+def _groq_translate(
+    texts: list[str],
+    target: str,
+    slots: list[float] | None,
+    hints: list[tuple[str | None, float | None, bool, float]] | None = None,
+    budgets: list[float] | None = None,
+) -> list[tuple[str, str | None, str | None]]:
+    key = cfg.get("groq_api_key")
+    pref = (cfg.get("groq_llm_model") or "openai/gpt-oss-120b").strip()
+    if not key or pref.lower() in ("off", "none", "false", "0"):
+        raise RuntimeError("Groq LLM disabled")
+
+    models = [pref] + [m for m in GROQ_LLM_FALLBACKS if m != pref]
+
+    async def go():
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as s:
+            last_err: Exception | None = None
+            for model in models:
+                try:
+                    out: list[tuple[str, str | None, str | None]] = []
+                    for start in range(0, len(texts), 40):
+                        end = min(start + 40, len(texts))
+                        chunk = []
+                        for j in range(end - start):
+                            idx = start + j
+                            item = {
+                                "i": j,
+                                "sec": round(slots[idx], 1) if slots else 3.0,
+                                "max_chars": char_budget(budgets[idx] if budgets else (slots[idx] if slots else 3.0)),
+                                "text": texts[idx],
+                            }
+                            if hints:
+                                ag, hz, _, _ = hints[idx]
+                                item["ag"] = "m" if ag == "male" else ("f" if ag == "female" else "?")
+                                if hz:
+                                    item["hz"] = round(hz)
+                            chunk.append(item)
+                        ctx = [o[0] for o in out[-4:]]
+                        out.extend(await _groq_llm_chunk(s, key, model, target, chunk, context=ctx))
+                    _note_translator(f"Groq LLM · {model}" + ("" if model == pref else f" (zaxira; asosiy {pref} ishlamadi)"))
+                    return out
+                except Exception as e:
+                    last_err = e
+                    logging.warning("Groq LLM (%s) xato: %s", model, str(e)[:150])
+            raise last_err or RuntimeError("Groq LLM failed")
+
+    return asyncio.run(go())
+
+
+def _google_gtx(text: str, target: str) -> str:
+    """Google Translate yengil zaxira API (deep_translator cheklansa ishlaydi)."""
+    import urllib.parse
+
+    q = urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": target, "dt": "t", "q": text})
+    req = urllib.request.Request(
+        f"https://translate.googleapis.com/translate_a/single?{q}",
+        headers={"User-Agent": "Mozilla/5.0"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.load(r)
+    return "".join(part[0] for part in (data[0] or []) if part and part[0]).strip() or text
+
+
+def _azure(texts: list[str], target: str, key: str, region: str) -> list[str]:
+    out = []
+    for i in range(0, len(texts), 50):
+        chunk = texts[i:i + 50]
+        headers = {"Ocp-Apim-Subscription-Key": key, "Content-Type": "application/json"}
+        if region:
+            headers["Ocp-Apim-Subscription-Region"] = region
+        req = urllib.request.Request(
+            f"https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to={target}",
+            data=json.dumps([{"Text": t} for t in chunk]).encode(),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            out += [d["translations"][0]["text"] for d in json.load(r)]
+    return out
+
+
+def _gemini_translate(texts, target, slots, hints=None, budgets=None):
+    import geminitr
+    res, info = geminitr.run(texts, target, slots, hints, budgets, env_get=lambda k: cfg.get(k) or "",
+                             system_prompt=dub_system_prompt(target), char_budget=char_budget, secret_get=cfg.secret)
+    label = (f"Gemini · {info['model']}" + (" + xulosa" if info.get("brief") else "")
+             + (f" + muharrir ({info['edits']} tuzatish)" if info["reviewed"] else ""))
+    _note_translator(label)
+    return res
+
+
+def _llm_translate(texts, target, slots, hints=None, budgets=None):
+    """TRANSLATOR_ORDER (standart: gemini,groq) bo'yicha LLM tarjimonlar; birinchi ishlagani qaytadi."""
+    order = [x.strip().lower() for x in (cfg.get("translator_order") or "gemini,groq").split(",") if x.strip()]
+    errors = []
+    for eng in order:
+        try:
+            if eng == "gemini":
+                return _gemini_translate(texts, target, slots, hints, budgets)
+            if eng == "groq":
+                return _groq_translate(texts, target, slots, hints=hints, budgets=budgets)
+        except Exception as e:
+            errors.append(f"{eng}: {type(e).__name__}: {str(e)[:120]}")
+            logging.warning("%s tarjimon ishlamadi: %s", eng, str(e)[:200])
+    raise RuntimeError("; ".join(errors) or "LLM tarjimon sozlanmagan")
+
+
+def translate_with_speakers(
+    texts: list[str],
+    target: str,
+    slots: list[float] | None = None,
+    hints: list[tuple[str | None, float | None, bool, float]] | None = None,
+    budgets: list[float] | None = None,
+) -> tuple[list[str], list[str | None], list[str | None]]:
+    """Matnlarni tarjima qiladi va personaj jinsi + ID sini qaytaradi."""
+    if not texts:
+        return [], [], []
+    try:
+        res = _llm_translate(texts, target, slots, hints=hints, budgets=budgets)
+        return (
+            [r or t for (r, _, _), t in zip(res, texts)],
+            [g for _, g, _ in res],
+            [s for _, _, s in res],
+        )
+    except Exception:
+        logging.warning("LLM tarjima (Gemini/Groq) ishlamadi, Azure/Google zaxirasiga o'tildi", exc_info=True)
+
+    return translate(texts, target, slots), [None] * len(texts), [None] * len(texts)
+
+
+def shorten_long_lines(texts: list[str], budgets: list[float], target: str) -> list[str]:
+    """TTS dan OLDIN: joyiga sig'maydigan qatorlarni ma'nosini saqlab qisqartiradi.
+
+    Shunda ovoz "tezlatilmaydi" (tezlatilgan nutq robotga o'xshab eshitiladi), tabiiy tempda gapiradi.
+    Xatoda asl matn qoladi.
+    """
+    over = [i for i, (t, b) in enumerate(zip(texts, budgets)) if len(t.strip()) > char_budget(b) * 1.12]
+    key = cfg.get("groq_api_key")
+    pref = (cfg.get("groq_llm_model") or "openai/gpt-oss-120b").strip()
+    if not over or not key or pref.lower() in ("off", "none", "false", "0"):
+        return texts
+    lang_desc = _LANG_NAMES.get(target, target)
+    sys_prompt = (
+        f"You edit film dubbing lines written in {lang_desc}. Rewrite every line SHORTER so that a native speaker can say it "
+        "naturally and calmly within the character limit 'max_chars' (hard limit). Keep the meaning, the emotion, the register "
+        "(sen/siz) and the names; drop fillers and repetitions; do not add anything. The result must still sound like natural speech. "
+        'Return strict JSON: {"lines": [{"i": <int>, "t": "<shorter text>"}]} with the same indices.'
+    )
+    items = [{"i": j, "max_chars": char_budget(budgets[i]), "text": texts[i]} for j, i in enumerate(over)]
+
+    async def go():
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as sess:
+            last: Exception | None = None
+            for model in [pref] + [m for m in GROQ_LLM_FALLBACKS if m != pref]:
+                try:
+                    payload = {
+                        "model": model, "temperature": 0.2, "response_format": {"type": "json_object"},
+                        "messages": [{"role": "system", "content": sys_prompt},
+                                     {"role": "user", "content": json.dumps({"lines": items}, ensure_ascii=False)}],
+                    }
+                    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+                    async with sess.post(GROQ_CHAT_URL, headers=headers, json=payload) as r:
+                        if r.status != 200:
+                            raise RuntimeError(f"Groq LLM {r.status}: {(await r.text())[:160]}")
+                        data = await r.json()
+                    parsed = json.loads(data["choices"][0]["message"]["content"])
+                    arr = parsed.get("lines") if isinstance(parsed, dict) else parsed
+                    return {int(x["i"]): str(x["t"]).strip() for x in arr if isinstance(x, dict) and "i" in x and "t" in x}
+                except Exception as e:  # keyingi modelga o'tamiz
+                    last = e
+                    logging.warning("Qisqartirish (%s) xato: %s", model, str(e)[:120])
+            raise last or RuntimeError("shorten failed")
+
+    try:
+        new = asyncio.run(go())
+    except Exception:
+        logging.warning("Qisqartirish ishlamadi, asl matn qoldi", exc_info=True)
+        return texts
+    out = list(texts)
+    for j, i in enumerate(over):
+        cand = new.get(j, "")
+        if cand and len(cand) < len(texts[i]):
+            out[i] = cand
+    return out
+
+
+def translate(texts: list[str], target: str, slots: list[float] | None = None) -> list[str]:
+    """Matnlarni kontekst asosida tarjima qiladi (Groq LLM -> Azure -> Google)."""
+    if not texts:
+        return []
+    try:
+        res = _llm_translate(texts, target, slots)
+        return [r or t for (r, _, _), t in zip(res, texts)]
+    except Exception:
+        logging.warning("LLM tarjima (Gemini/Groq) ishlamadi, Azure/Google zaxirasiga o'tildi", exc_info=True)
+
+    key = cfg.get("azure_translator_key")
+    if key:
+        try:
+            res = _azure(texts, target, key, cfg.get("azure_translator_region") or "")
+            _note_translator("Azure Translator (zaxira: Gemini/Groq ishlamadi)")
+            return [r or t for r, t in zip(res, texts)]
+        except Exception:
+            logging.warning("Azure tarjima xatosi, Google zaxirasiga o'tildi", exc_info=True)
+
+    from deep_translator import GoogleTranslator
+
+    _note_translator("Google Translate (zaxira: Gemini/Groq va Azure ishlamadi — sifat past bo'lishi mumkin)")
+    tr = GoogleTranslator(source="auto", target=target)
+    out = []
+    for i in range(0, len(texts), 30):
+        chunk = texts[i:i + 30]
+        try:
+            res = tr.translate_batch(chunk)
+            out.extend([r or t for r, t in zip(res, chunk)])
+        except Exception:
+            for t in chunk:
+                try:
+                    out.append(tr.translate(t) or _google_gtx(t, target))
+                except Exception:
+                    try:
+                        out.append(_google_gtx(t, target))
+                    except Exception:
+                        out.append(t)
+    return out
+
+
+# ---------- 3. Erkak / ayol va personaj ajratish: voice_gender.py (YIN F0 + moslashuvchan chegara + personaj ovozlari) ----------
+from voice_gender import analyze_speaker, assign_speakers, limit_speakers  # noqa: E402
+
+
+def analyze_gender(pcm: array, start: float, end: float) -> tuple[str | None, float | None, bool]:
+    g, med, conf, _ = analyze_speaker(pcm, start, end)
+    return g, med, conf
+
+
+def detect_gender(pcm: array, start: float, end: float, fallback: str) -> str:
+    g, _, _, _ = analyze_speaker(pcm, start, end)
+    return g or fallback
+
+
+def resolve_genders(
+    hints: list[tuple[str | None, float | None, bool]],
+    llm_genders: list[str | None],
+) -> list[str]:
+    """Orqaga moslik uchun."""
+    padded = [(ag, hz, conf, 0.0) for ag, hz, conf in hints]
+    genders, _, _ = assign_speakers(padded, llm_genders, [None] * len(hints))
+    return genders
+
+
+# ---------- 4. Ovoz klonlash (ElevenLabs eleven_v3) va ko'p-ovozli Edge-TTS ----------
+def _extract_speaker_sample(
+    video: str,
+    segments: list[tuple[float, float, str]],
+    indices: list[int],
+    hints: list[tuple[str | None, float | None, bool, float]],
+    out_mp3: Path,
+    v_start: float = 0.0,
+) -> bool:
+    """Personajning eng toza nutq bo'laklaridan 6..22 soniyalik klonlash namunasini yig'adi."""
+    ranked = sorted(
+        [i for i in indices if (segments[i][1] - segments[i][0]) >= 0.45],
+        key=lambda i: (hints[i][3], segments[i][1] - segments[i][0]),
+        reverse=True,
+    )
+    if not ranked:
+        ranked = list(indices)
+
+    chosen: list[tuple[float, float]] = []
+    total = 0.0
+    for i in ranked:
+        s, e, _ = segments[i]
+        dur = e - s
+        if dur < 0.25:
+            continue
+        chosen.append((s, e))
+        total += dur
+        if total >= 20.0:
+            break
+    if total < 2.2:
+        return False
+
+    chosen.sort()
+    parts = []
+    labels = []
+    for k, (s, e) in enumerate(chosen):
+        st = max(0.0, v_start + s)
+        en = max(st + 0.2, v_start + e)
+        parts.append(f"[0:a]atrim=start={st:.3f}:end={en:.3f},asetpts=PTS-STARTPTS[c{k}]")
+        labels.append(f"[c{k}]")
+    fc_clean = (
+        ";".join(parts) + ";"
+        + "".join(labels)
+        + f"concat=n={len(chosen)}:v=0:a=1,aformat=sample_rates=44100:channel_layouts=stereo,"
+        "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=85,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11[out]"
+    )
+    fc_simple = (
+        ";".join(parts) + ";"
+        + "".join(labels)
+        + f"concat=n={len(chosen)}:v=0:a=1,aformat=sample_rates=44100:channel_layouts=stereo,"
+        "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=85[out]"
+    )
+    for fc in (fc_clean, fc_simple):
+        try:
+            run([
+                "ffmpeg", "-y", "-i", video, "-filter_complex", fc,
+                "-map", "[out]", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", str(out_mp3),
+            ])
+            if out_mp3.exists() and out_mp3.stat().st_size > 4000:
+                return True
+        except Exception:
+            logging.warning("Personaj namunasi ajratilmadi (%s), sodda filtr sinab ko'riladi", out_mp3.name)
+    return False
+
+
+async def check_elevenlabs_key(api_key: str) -> dict:
+    """ElevenLabs API kaliti va tarif imkoniyatlarini tekshiradi."""
+    key = (api_key or "").strip().strip("'\"")
+    if not key:
+        return {"ok": False, "error": "Kalit bo'sh"}
+    try:
+        async with aiohttp.ClientSession(
+            headers={"xi-api-key": key},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as session:
+            async with session.get(f"{ELEVENLABS_BASE}/user/subscription") as r:
+                if r.status == 200:
+                    d = await r.json()
+                    limit = int(d.get("character_limit") or 0)
+                    used = int(d.get("character_count") or 0)
+                    return {
+                        "ok": True,
+                        "tier": str(d.get("tier") or "unknown"),
+                        "remaining": max(0, limit - used),
+                        "limit": limit,
+                        "can_clone": bool(d.get("can_use_instant_voice_cloning", False)),
+                        "voice_slots": int(d.get("voice_limit") or 0),
+                    }
+                # Scoped kalitda user_read bo'lmasa, /voices orqali tekshiramiz
+                err_txt = (await r.text())[:180]
+                if r.status in (401, 403):
+                    async with session.get(f"{ELEVENLABS_BASE}/voices") as vr:
+                        if vr.status == 200:
+                            return {"ok": True, "tier": "scoped", "remaining": -1, "can_clone": True, "voice_slots": 0}
+                return {"ok": False, "status": r.status, "error": err_txt}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+async def describe_elevenlabs_voices(api_key: str, ids: list[str]) -> list[str]:
+    """Admin kiritgan voice_id larni tekshiradi: nomi, jinsi yoki xato (qatorlar ro'yxati)."""
+    key = (api_key or "").strip().strip("'\"")
+    if not key:
+        return ["⚠️ ElevenLabs kaliti kiritilmagan: ovozlar tekshirilmadi."]
+    lines: list[str] = []
+    try:
+        async with aiohttp.ClientSession(headers={"xi-api-key": key}, timeout=aiohttp.ClientTimeout(total=15)) as session:
+            for vid in ids[:12]:
+                try:
+                    async with session.get(f"{ELEVENLABS_BASE}/voices/{vid}") as r:
+                        if r.status == 200:
+                            d = await r.json()
+                            g = (d.get("labels") or {}).get("gender") or "?"
+                            lines.append(f"✅ {d.get('name') or vid} ({g})")
+                        elif r.status == 404:
+                            lines.append(f"❌ {vid}: topilmadi (avval ElevenLabs'da 'My Voices'ga qo'shing)")
+                        else:
+                            lines.append(f"⚠️ {vid}: HTTP {r.status}")
+                except Exception as e:
+                    lines.append(f"⚠️ {vid}: {type(e).__name__}")
+    except Exception as e:
+        lines.append(f"⚠️ {type(e).__name__}: {e}")
+    return lines
+
+
+async def _cleanup_dubzo_voices(session: aiohttp.ClientSession) -> int:
+    """Oldingi sessiyalardan qolgan vaqtinchalik dubzo_* ovozlarni tozalaydi."""
+    removed = 0
+    try:
+        async with session.get(f"{ELEVENLABS_BASE}/voices") as r:
+            if r.status != 200:
+                return 0
+            voices = (await r.json()).get("voices") or []
+        for v in voices:
+            name = str(v.get("name") or "")
+            vid = v.get("voice_id")
+            if vid and name.startswith("dubzo_"):
+                async with session.delete(f"{ELEVENLABS_BASE}/voices/{vid}"):
+                    removed += 1
+    except Exception:
+        pass
+    return removed
+
+
+async def _pick_account_voices(
+    session: aiohttp.ClientSession,
+    grouped: dict[str, list[int]],
+    genders: list[str],
+) -> dict[str, str]:
+    """Klonlash mumkin bo'lmaganda (masalan Free tarif), hisobdagi tayyor ovozlardan jinsga mosini tanlaydi."""
+    try:
+        async with session.get(f"{ELEVENLABS_BASE}/voices") as r:
+            if r.status != 200:
+                return {}
+            voices = (await r.json()).get("voices") or []
+    except Exception:
+        return {}
+
+    male_names = {
+        "adam", "antoni", "arnold", "bill", "brian", "callum", "charlie", "chris", "clyde",
+        "daniel", "dave", "drew", "eric", "ethan", "fin", "george", "harry", "james",
+        "jeremy", "josh", "liam", "marcus", "michael", "patrick", "paul", "roger", "sam",
+        "thomas", "will",
+    }
+    female_names = {
+        "alice", "aria", "bella", "charlotte", "domi", "dorothy", "elli", "emily", "freya",
+        "gigi", "glinda", "grace", "jessica", "laura", "lily", "matilda", "mimi", "nicole",
+        "rachel", "river", "sarah", "serena",
+    }
+    pools: dict[str, list[str]] = {"male": [], "female": [], "any": []}
+    for v in voices:
+        vid = v.get("voice_id")
+        vname = str(v.get("name") or "")
+        if not vid or vname.startswith("dubzo_"):
+            continue
+        labels = v.get("labels") or {}
+        g = str(labels.get("gender") or "").strip().lower()
+        if g in ("male", "man", "m"):
+            pools["male"].append(vid)
+        elif g in ("female", "woman", "f"):
+            pools["female"].append(vid)
+        else:
+            first_tok = vname.strip().lower().split()[0] if vname.strip() else ""
+            if first_tok in male_names:
+                pools["male"].append(vid)
+            elif first_tok in female_names:
+                pools["female"].append(vid)
+        pools["any"].append(vid)
+
+    if not pools["any"]:
+        return {}
+
+    out: dict[str, str] = {}
+    used_idx = {"male": 0, "female": 0}
+    for spk_id, idxs in grouped.items():
+        g = genders[idxs[0]]
+        pool = pools.get(g) or pools["any"]
+        out[spk_id] = pool[used_idx[g] % len(pool)]
+        used_idx[g] += 1
+    return out
+
+
+async def _elevenlabs_tts_all(
+    video: str,
+    segments: list[tuple[float, float, str]],
+    texts: list[str],
+    genders: list[str],
+    speakers: list[str],
+    spk_hz: dict[str, float],
+    hints: list[tuple[str | None, float | None, bool, float]],
+    target: str,
+    wd: Path,
+    v_start: float = 0.0,
+) -> list[Path | None]:
+    """ElevenLabs Instant Voice Cloning + eleven_v3 orqali har bir personajni o'z ovozida gapirtiradi."""
+    api_key = (cfg.get("elevenlabs_api_key") or "").strip().strip("'\"")
+    model_id = (cfg.get("elevenlabs_model") or "eleven_v3").strip()
+    if not api_key:
+        return [None] * len(texts)
+
+    # Eng ko'p gapirgan 8 ta asosiy personajni olamiz, qolganlarini o'xshash jinsdagi asosiyga biriktiramiz
+    by_spk: dict[str, list[int]] = {}
+    for i, s in enumerate(speakers):
+        by_spk.setdefault(s, []).append(i)
+    top_spks = sorted(by_spk.keys(), key=lambda s: sum(segments[i][1] - segments[i][0] for i in by_spk[s]), reverse=True)[
+        :max(1, cfg.get_int("max_speakers", 6))]
+    spk_map = dict(zip(speakers, speakers))
+    for s in by_spk:
+        if s not in top_spks:
+            same_g = [t for t in top_spks if genders[by_spk[t][0]] == genders[by_spk[s][0]]]
+            if same_g:
+                spk_map[s] = min(same_g, key=lambda t: abs(spk_hz.get(t, 150.0) - spk_hz.get(s, 150.0)))
+            else:
+                spk_map[s] = top_spks[0]
+
+    grouped: dict[str, list[int]] = {}
+    for i, s in enumerate(speakers):
+        grouped.setdefault(spk_map[s], []).append(i)
+
+    created_voices: list[str] = []
+    voice_for_spk: dict[str, str] = {}
+    out_paths: list[Path | None] = [None] * len(texts)
+    clone_allowed = (cfg.get("el_clone") or "1").strip().lower() not in ("0", "off", "false", "no")
+    cleaned_stale = False
+
+    # Admin tanlagan "cast": eng ko'p gapiradigan personajga birinchi ovoz, keyingisiga ikkinchisi va hokazo.
+    # Har bir personaj alohida ovoz oladi (ovozlar tugasa - qaytadan aylanadi).
+    cast = {"male": cfg.voice_ids("el_voices_male"), "female": cfg.voice_ids("el_voices_female")}
+    if cast["male"] or cast["female"]:
+        used = {"male": 0, "female": 0}
+        order = sorted(grouped, key=lambda sp: sum(segments[i][1] - segments[i][0] for i in grouped[sp]), reverse=True)
+        for sp in order:
+            g = genders[grouped[sp][0]]
+            pool = cast.get(g) or []
+            if pool:
+                voice_for_spk[sp] = pool[used[g] % len(pool)]
+                used[g] += 1
+
+    async with aiohttp.ClientSession(
+        headers={"xi-api-key": api_key},
+        timeout=aiohttp.ClientTimeout(total=120),
+    ) as session:
+        try:
+            # 1. Har bir personaj ovozini klonlash
+            for spk_id, idxs in grouped.items():
+                if not clone_allowed:
+                    break
+                if spk_id in voice_for_spk:  # cast orqali ovoz berilgan
+                    continue
+                sample = wd / f"clone_{spk_id}.mp3"
+                ok = await asyncio.to_thread(_extract_speaker_sample, video, segments, idxs, hints, sample, v_start)
+                if not ok:
+                    continue
+                sample_bytes = sample.read_bytes()
+                for try_clone in range(2):
+                    form = aiohttp.FormData()
+                    form.add_field("name", f"dubzo_{spk_id}")
+                    form.add_field("description", f"Dubzo temporary character clone {spk_id}")
+                    form.add_field("files", sample_bytes, filename=sample.name, content_type="audio/mpeg")
+                    async with session.post(f"{ELEVENLABS_BASE}/voices/add", data=form) as r:
+                        if r.status == 200:
+                            data = await r.json()
+                            vid = data.get("voice_id")
+                            if vid:
+                                voice_for_spk[spk_id] = vid
+                                created_voices.append(vid)
+                            break
+                        err = (await r.text())[:220]
+                        logging.warning("ElevenLabs clone xato (%s): %s", r.status, err)
+                        low_err = err.lower()
+                        if try_clone == 0 and not cleaned_stale and ("limit" in low_err or "maximum" in low_err or "slots" in low_err):
+                            cleaned_stale = True
+                            if await _cleanup_dubzo_voices(session) > 0:
+                                continue
+                        if r.status in (401, 402, 403) or "instant_voice_cloning" in low_err or "can_not_use" in low_err:
+                            clone_allowed = False
+                        break
+
+            # Klonlash ishlamasa (masalan Free tarifda), hisobdagi tayyor ElevenLabs ovozlaridan foydalanamiz
+            if len(voice_for_spk) < len(grouped):
+                fallback_voices = await _pick_account_voices(session, grouped, genders)
+                for spk_id, vid in fallback_voices.items():
+                    voice_for_spk.setdefault(spk_id, vid)
+
+            if not voice_for_spk:
+                return out_paths
+
+            # 2. Tanlangan/klonlangan ovozlar bilan sintez (eleven_v3 stability = 0.0 | 0.5 | 1.0)
+            sem = asyncio.Semaphore(4)
+            is_v3 = "v3" in model_id.lower()
+            stability = 0.5 if is_v3 else 0.45
+
+            async def synth_one(i: int):
+                spk_id = spk_map[speakers[i]]
+                vid = voice_for_spk.get(spk_id)
+                if not vid:
+                    return
+                clean = normalize_tts_text(texts[i], target)
+                if not any(ch.isalnum() for ch in clean):
+                    return
+                payload: dict = {
+                    "text": clean,
+                    "model_id": model_id,
+                    "voice_settings": {
+                        "stability": stability,
+                        "similarity_boost": 0.80,
+                        "style": 0.20,
+                        "use_speaker_boost": True,
+                    },
+                }
+                if is_v3 or target != "uz":
+                    payload["language_code"] = target
+                out_f = wd / f"tts_{i}.mp3"
+                async with sem:
+                    for attempt in range(2):
+                        try:
+                            async with session.post(f"{ELEVENLABS_BASE}/text-to-speech/{vid}", json=payload) as r:
+                                if r.status == 200:
+                                    out_f.write_bytes(await r.read())
+                                    out_paths[i] = out_f
+                                    return
+                                err = (await r.text())[:220]
+                                if r.status in (400, 422) and "language_code" in payload and attempt == 0:
+                                    payload.pop("language_code", None)
+                                    continue
+                                if r.status in (401, 402, 429) or attempt == 1:
+                                    logging.warning("ElevenLabs TTS xato (%s): %s", r.status, err)
+                                    return
+                        except Exception:
+                            if attempt == 1:
+                                return
+                        await asyncio.sleep(0.5)
+
+            await asyncio.gather(*[synth_one(i) for i in range(len(texts))])
+        finally:
+            # Vaqtinchalik klonlangan ovozlarni o'chirib tozalash (limit to'lib qolmasligi uchun)
+            for vid in created_voices:
+                try:
+                    async with session.delete(f"{ELEVENLABS_BASE}/voices/{vid}"):
+                        pass
+                except Exception:
+                    pass
+    return out_paths
+
+
+def _speaker_pitch_map(speakers: list[str], genders: list[str], spk_hz: dict[str, float]) -> dict[str, str]:
+    """Edge-TTS zaxira rejimi uchun har bir personajga asl F0 ga mos alohida pitch beradi."""
+    unique_m = [s for s in dict.fromkeys(speakers) if genders[speakers.index(s)] == "male"]
+    unique_f = [s for s in dict.fromkeys(speakers) if genders[speakers.index(s)] == "female"]
+    out: dict[str, str] = {}
+
+    for group, base_hz, offsets in (
+        (unique_m, 118.0, [0, -10, +10, -16, +16]),
+        (unique_f, 205.0, [0, +10, -12, +18, -18]),
+    ):
+        used: list[int] = []
+        for idx, s in enumerate(group):
+            hz = spk_hz.get(s, base_hz)
+            delta = int(round(max(-18.0, min(18.0, (hz - base_hz) * 0.45))))
+            # Bir xil jinsdagi ikki personaj bir xil pitchga tushib qolmasligi uchun ajratamiz
+            if any(abs(delta - u) < 6 for u in used):
+                delta = offsets[idx % len(offsets)]
+                while any(abs(delta - u) < 5 for u in used):
+                    delta = delta + 6 if delta < 14 else delta - 12
+            used.append(delta)
+            out[s] = f"{delta:+d}Hz"
+    return out
+
+
+def _speaker_rate_offsets(speakers: list[str], genders: list[str]) -> dict[str, int]:
+    """Edge-TTS da o'zbekcha faqat 2 ta ovoz bor (Sardor, Madina): personajlarni tempi bilan ham farqlaymiz."""
+    offs = {"male": [0, -5, 4, -9, 8, -2], "female": [0, 4, -5, 8, -9, 2]}
+    out: dict[str, int] = {}
+    cnt = {"male": 0, "female": 0}
+    for sp in dict.fromkeys(speakers):
+        g = genders[speakers.index(sp)]
+        out[sp] = offs[g][cnt[g] % len(offs[g])]
+        cnt[g] += 1
+    return out
+
+
+def _combine_rate(base: str, off: int) -> str:
+    try:
+        v = int(base.replace("%", "").replace("+", ""))
+    except ValueError:
+        v = 0
+    v = max(-20, min(25, v + off))
+    return f"{v:+d}%"
+
+
+# ---------- 5. Ovozni joyiga sig'dirish va trek yig'ish ----------
+def _adaptive_rate(text: str, speech_dur: float) -> str:
+    chars = sum(1 for c in text if c.isalnum())
+    cps = chars / max(speech_dur, 0.45)
+    if cps > 22:
+        return "+10%"
+    if cps > 18:
+        return "+5%"
+    return "+0%"
+
+
+def _write_silence_wav(path: Path, dur_s: float):
+    frames = max(int(dur_s * SR), 1)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        chunk = b"\x00\x00" * SR
+        while frames >= SR:
+            w.writeframes(chunk)
+            frames -= SR
+        if frames > 0:
+            w.writeframes(b"\x00\x00" * frames)
+
+
+FIT_SPEEDUP = 1.30       # odatiy eng katta tezlatish (undan tezi robotga o'xshaydi)
+FIT_SPEEDUP_MAX = 1.55   # faqat qator juda uzun bo'lib qolganda
+FIT_OVERRUN = 0.45       # slotdan oshish mumkin bo'lgan vaqt (soniya): keyingi qator biroz kechikadi, so'z kesilmaydi
+
+
+def fit_clip(mp3: Path | None, speech_dur: float, max_slot: float, wd: Path, i: int) -> Path:
+    """TTS bosh/oxiridagi jimlikni kesib, faqat slotdan oshganda tezlashtiradi."""
+    out = wd / f"clip_{i}.wav"
+    if mp3 is None or not mp3.exists() or mp3.stat().st_size == 0:
+        _write_silence_wav(out, 0.12)
+        return out
+    trimmed = wd / f"trim_{i}.wav"
+    trim_f = (
+        "silenceremove=start_periods=1:start_silence=0.02:start_threshold=-45dB,"
+        "areverse,silenceremove=start_periods=1:start_silence=0.02:start_threshold=-45dB,areverse"
+    )
+    run(["ffmpeg", "-y", "-i", str(mp3), "-ar", str(SR), "-ac", "1", "-af", trim_f, str(trimmed)])
+    src = trimmed if trimmed.exists() and probe_duration(str(trimmed)) > 0.08 else mp3
+    dur = probe_duration(str(src))
+    hard_limit = max(max_slot, 0.25)
+    soft_limit = hard_limit + FIT_OVERRUN  # keyingi qatordan oldin biroz "nafas" (so'z kesilmaydi)
+
+    if dur <= hard_limit:
+        factor, limit = 1.0, hard_limit
+    else:
+        factor = min(dur / hard_limit, FIT_SPEEDUP)       # odatiy: ko'pi bilan 1.3x
+        if dur / factor > soft_limit:
+            factor = min(dur / soft_limit, FIT_SPEEDUP_MAX)  # favqulodda holat
+        limit = soft_limit
+    filters = []
+    if factor > 1.03:
+        filters.append(tempo_filter(factor))
+    eff_dur = min(dur / factor, limit)
+    if eff_dur > 0.08:
+        filters.append(f"afade=t=out:st={max(eff_dur - 0.03, 0):.3f}:d=0.03")
+
+    cmd = ["ffmpeg", "-y", "-i", str(src), "-ar", str(SR), "-ac", "1"]
+    if filters:
+        cmd += ["-filter:a", ",".join(filters)]
+    run(cmd + ["-t", f"{limit:.3f}", str(out)])
+    return out
+
+
+def _write_silence(w: wave.Wave_write, frames: int):
+    chunk = b"\x00\x00" * SR
+    while frames >= SR:
+        w.writeframes(chunk)
+        frames -= SR
+    if frames > 0:
+        w.writeframes(b"\x00\x00" * frames)
+
+
+def build_track(starts: list[float], clips: list[Path], total_s: float, out: str):
+    """Qismlarni aniq vaqt kodiga qo'yadi, orasini jimlik bilan to'ldiradi."""
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        cursor = 0
+        for s, p in zip(starts, clips):
+            start = max(int(round(s * SR)), cursor)
+            if start > cursor:
+                _write_silence(w, start - cursor)
+            with wave.open(str(p), "rb") as r:
+                data = r.readframes(r.getnframes())
+            w.writeframes(data)
+            cursor = start + len(data) // 2
+        total = int(round((total_s + 0.1) * SR))
+        if total > cursor:
+            _write_silence(w, total - cursor)
+
+
+def _demucs_stem(video: str, wd: Path) -> str | None:
+    use_demucs = os.getenv("USE_DEMUCS")
+    if use_demucs == "1" or (use_demucs != "0" and importlib.util.find_spec("demucs") is not None):
+        try:
+            full = str(wd / "full_orig.wav")
+            run(["ffmpeg", "-y", "-i", video, "-vn", "-ac", "2", "-ar", "44100", full])
+            run(["python", "-m", "demucs", "--two-stems=vocals", "-o", str(wd / "sep"), full])
+            return str(next((wd / "sep").rglob("no_vocals.wav")))
+        except Exception:
+            logging.warning("Demucs ishlamadi, FFmpeg vokal ajratishga o'tildi", exc_info=True)
+    return None
+
+
+def _segment_clips(video: str, segments, speakers, per_speaker: int = 12, cap: int = 100, max_len: float = 6.0) -> dict[str, bytes]:
+    """Gemini audio tekshiruvi uchun bo'laklar: har personajdan eng uzun `per_speaker` ta, qolgan joy umumiy eng uzunlar bilan
+    to'ladi (jami `cap` tagacha). Kalit — bo'lak indeksi (satr). 16 kHz mono WAV."""
+    cand = [(i, st, min(en - st, max_len)) for i, ((st, en, _), spk) in enumerate(zip(segments, speakers)) if spk and en - st >= 0.9]
+    picked: dict[int, tuple[float, float]] = {}
+    by: dict[str, list] = {}
+    for i, st, d in cand:
+        by.setdefault(speakers[i], []).append((d, i, st))
+    for items in by.values():
+        for d, i, st in sorted(items, reverse=True)[:per_speaker]:
+            picked[i] = (st, d)
+    for i, st, d in sorted(cand, key=lambda x: -x[2]):
+        if len(picked) >= cap:
+            break
+        picked.setdefault(i, (st, d))
+    if len(picked) > cap:                       # personajlar ko'p bo'lsa: eng uzunlari
+        picked = dict(sorted(picked.items(), key=lambda kv: -kv[1][1])[:cap])
+
+    def cut(item):
+        i, (st, d) = item
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{st:.2f}", "-t", f"{d:.2f}", "-i", video, "-vn",
+                            "-ac", "1", "-ar", "16000", "-f", "wav", "-"], capture_output=True, timeout=60)
+        return str(i), (r.stdout if r.returncode == 0 and len(r.stdout) > 4000 else b"")
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return {k: v for k, v in ex.map(cut, picked.items()) if v}
+
+
+def _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_genders, speech_durs, on_stage=None):
+    """Jinsni 3 dalil bo'yicha qayta hal qiladi: Gemini AUDIO (har bir bo'lak) + F0 akustikasi + tarjimon matni.
+    Bir personaj ichida ikkala jins eshitilsa, ularni ajratadi. Har qanday xatoda mavjud natija o'zgarmaydi."""
+    if (cfg.get("gemini_gender") or "1").lower() in ("0", "off", "false", "no"):
+        return genders, speakers, spk_hz
+    if not cfg.secret("GEMINI_API_KEY_1"):
+        return genders, speakers, spk_hz
+    try:
+        import geminitr
+        from voice_gender import DEFAULT_T, adaptive_threshold, fuse_segments
+        clips = _segment_clips(video, segments, speakers)
+        votes_raw = geminitr.segment_gender_run(clips, env_get=lambda k: cfg.get(k) or "", secret_get=cfg.secret) if clips else {}
+        votes = {int(k): v for k, v in votes_raw.items()}
+        T = adaptive_threshold([h[1] for h in hints if h[1] and h[2]]) or DEFAULT_T
+        new_g, new_s, new_hz, rep = fuse_segments(genders, speakers, spk_hz, votes, speech_durs, [h[1] for h in hints],
+                                                  llm_genders, T)
+        changed = [k for k, v in rep.items() if v["split"]] + [s for s in rep if new_g[speakers.index(s)] != genders[speakers.index(s)]]
+        logging.info("Jins tekshiruvi: %d/%d bo'lak ovozi olindi; natija %s; o'zgargan/ajratilgan: %s",
+                     len(votes), len(clips), rep, sorted(set(changed)))
+        return new_g, new_s, new_hz
+    except Exception as e:
+        logging.warning("Gemini jins tekshiruvi ishlamadi (mavjud natija qoldi): %s: %s", type(e).__name__, str(e)[:150])
+        return genders, speakers, spk_hz
+
+
+def _bg_level() -> float:
+    """Admin: /set bg_level 0.6 (0.1-1.5). Fon (asl musiqa/effekt) balandligi."""
+    try:
+        return min(max(float(cfg.get("bg_level") or 0.6), 0.1), 1.5)
+    except ValueError:
+        return 0.6
+
+
+def mux(
+    video: str,
+    track: str,
+    out_path: str,
+    mode: str,
+    orig_audio: bool | None = None,
+    v_start: float = 0.0,
+    has_stereo_side: bool = True,
+    side_ratio: float = 0.25,
+    wd: Path | None = None,
+):
+    """Dublyaj treki va vokalsiz fon ovozini vaqt kodlari (PTS) buzilmagan holda videoga yig'adi."""
+    if orig_audio is None:
+        m = probe_media(video)
+        orig_audio = m["has_a"]
+        v_start = m["v_start"]
+        has_stereo_side = m["channels"] >= 2
+
+    dub_in = 1
+    inputs = ["-i", video]
+    if v_start > 0.015:
+        inputs += ["-itsoffset", f"{v_start:.6f}"]
+    inputs += ["-i", track]
+
+    bg_stem = _demucs_stem(video, wd) if (mode == "bg" and orig_audio and wd is not None) else None
+    if bg_stem:
+        if v_start > 0.015:
+            inputs += ["-itsoffset", f"{v_start:.6f}"]
+        inputs += ["-i", bg_stem]
+
+    base = ["ffmpeg", "-y"] + inputs
+    tail = ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+    if v_start <= 0.015:
+        tail += ["-avoid_negative_ts", "make_zero"]
+    if out_path.lower().endswith(".mp4"):
+        tail += ["-movflags", "+faststart"]
+    tail.append(out_path)
+
+    if mode == "bg" and orig_audio:
+        if bg_stem:
+            fc = (
+                "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,asplit=2[dub][sc];"
+                f"[2:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={min(1.5, _bg_level() * 1.4):.2f}[bg_in];"
+                "[bg_in][sc]sidechaincompress=threshold=0.03:ratio=3:attack=40:release=350:makeup=1[bg];"
+                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]"
+            )
+        else:
+            fc = build_vocal_remove_filter(
+                dub_in=dub_in,
+                orig_in=0,
+                has_stereo_side=has_stereo_side,
+                side_ratio=side_ratio,
+                bg_level=_bg_level(),
+                method=(cfg.get("bg_method") or "keep"),
+            )
+        run(base + ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]"] + tail)
+    else:
+        run(base + [
+            "-filter_complex",
+            "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95[a]",
+            "-map", "0:v:0", "-map", "[a]",
+        ] + tail)
+
+
+# ---------- Asosiy ----------
+def dub(
+    video: str,
+    out_path: str,
+    target: str,
+    mode: str,
+    workdir: str,
+    on_stage: Callable[[str], None] | None = None,
+    voice_scope: str = "",
+) -> str:
+    """Bulut dublyaj konveyerini ishga tushiradi. voice_scope: personaj ovozlari doimiy saqlanadigan doira (masalan series:12)."""
+    if target not in VOICES:
+        raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {target}")
+    if not cfg.get("groq_api_key"):
+        raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)")
+    media = probe_media(video)
+    total_s = media["dur"]
+    if not media["has_a"]:
+        raise RuntimeError("Videoda ovoz treki topilmadi")
+
+    wd = Path(workdir)
+    wd.mkdir(parents=True, exist_ok=True)
+    mp3 = str(wd / "a.mp3")
+    pcm, has_stereo_side, side_ratio = extract_audio(
+        video, mp3, wd / "p8k.raw",
+        v_start=media["v_start"], a_start=media["a_start"], channels=media["channels"],
+    )
+
+    if on_stage:
+        on_stage("stt")
+    segments = transcribe(mp3)
+    if not segments:
+        raise RuntimeError("Nutq topilmadi")
+
+    hints: list[tuple[str | None, float | None, bool, float]] = []
+    speech_durs: list[float] = []
+    max_slots: list[float] = []
+    budgets: list[float] = []
+    for i, (s, e, _) in enumerate(segments):
+        hints.append(analyze_speaker(pcm, s, e))
+        speech_durs.append(max(e - s, 0.35))
+        nxt = segments[i + 1][0] if i + 1 < len(segments) else max(e + 1.5, total_s)
+        max_slots.append(max(nxt - s - 0.03, 0.30))
+        # tabiiy tempda gapirish uchun vaqt: asl nutq + keyingi qatorgacha bo'sh joyning bir qismi
+        budgets.append(min(max_slots[-1], speech_durs[-1] * 1.35 + 0.3))
+
+    if on_stage:
+        on_stage("tr")
+    texts, llm_genders, llm_speakers = translate_with_speakers(
+        [t for _, _, t in segments], target, speech_durs, hints=hints, budgets=budgets,
+    )
+    texts = shorten_long_lines(texts, budgets, target)
+    genders, speakers, spk_hz = assign_speakers(hints, llm_genders, llm_speakers)
+    genders, speakers, spk_hz = _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_genders,
+                                                    speech_durs, on_stage)
+    genders, speakers, spk_hz = limit_speakers(genders, speakers, spk_hz, speech_durs, cfg.get_int("max_speakers", 6))
+
+    if on_stage:
+        on_stage("tts")
+    # 0. Yangi ko'p-provayderli TTSManager (VoiceLab/Gapi/ElevenLabs akkauntlari/Edge). Sozlanmagan yoki xato bo'lsa — eski yo'l.
+    mp3s = None
+    try:
+        import tts_bridge
+        mp3s = tts_bridge.synthesize(texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
+                                     target=target, wd=wd, scope=voice_scope)
+    except Exception:
+        logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
+        mp3s = None
+    if mp3s is None:
+        # 1. Agar ElevenLabs API kaliti bo'lsa — har bir personaj ovozini klonlab eleven_v3 da gapirtiramiz
+        mp3s = asyncio.run(_elevenlabs_tts_all(
+            video, segments, texts, genders, speakers, spk_hz, hints, target, wd, v_start=media["v_start"],
+        ))
+        # 2. Qolgan/kalitsiz qatorlar uchun har bir personajga alohida pitch bilan Edge-TTS
+        missing = [i for i, p in enumerate(mp3s) if p is None]
+        if missing:
+            pitch_map = _speaker_pitch_map(speakers, genders, spk_hz)
+            rate_offs = _speaker_rate_offsets(speakers, genders)
+            fb_items = [
+                (texts[i], VOICES[target][genders[i]],
+                 _combine_rate(_adaptive_rate(texts[i], speech_durs[i]), rate_offs[speakers[i]]), pitch_map[speakers[i]])
+                for i in missing
+            ]
+            fb_dir = wd / "fb"
+            fb_dir.mkdir(exist_ok=True)
+            fb_mp3s = asyncio.run(_tts_all(fb_items, fb_dir, target=target))
+            for idx, p in zip(missing, fb_mp3s):
+                mp3s[idx] = p
+
+    if on_stage:
+        on_stage("mux")
+    with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as ex:
+        clips = list(ex.map(
+            lambda i: fit_clip(mp3s[i], speech_durs[i], max_slots[i], wd, i),
+            range(len(segments)),
+        ))
+
+    track = str(wd / "dub.wav")
+    build_track([s for s, _, _ in segments], clips, total_s, track)
+    mux(
+        video, track, out_path, mode,
+        orig_audio=media["has_a"], v_start=media["v_start"],
+        has_stereo_side=has_stereo_side, side_ratio=side_ratio, wd=wd,
+    )
+    return out_path

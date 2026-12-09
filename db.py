@@ -1,0 +1,375 @@
+import os
+import sqlite3
+import threading
+import time
+
+_lock = threading.Lock()
+DB_PATH = os.getenv("DB_PATH", "dubzo.db")
+_conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+_conn.row_factory = sqlite3.Row
+_conn.executescript(
+    """
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, lang TEXT, premium_until INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS requests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT,
+  status TEXT DEFAULT 'open', created INTEGER);
+CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, created INTEGER);
+CREATE TABLE IF NOT EXISTS series(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title_uz TEXT, title_ru TEXT, genre TEXT,
+  category TEXT DEFAULT '', desc_uz TEXT DEFAULT '', desc_ru TEXT DEFAULT '',
+  poster TEXT DEFAULT '', total_eps INTEGER DEFAULT 0, created INTEGER);
+CREATE TABLE IF NOT EXISTS categories(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name_uz TEXT, name_ru TEXT, created INTEGER);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS referrals(invitee INTEGER PRIMARY KEY, inviter INTEGER, created INTEGER);
+CREATE TABLE IF NOT EXISTS episodes(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, series_id INTEGER, ep INTEGER, lang TEXT,
+  path TEXT, backup_msg INTEGER, file_id TEXT, created INTEGER,
+  UNIQUE(series_id, ep, lang));
+CREATE TABLE IF NOT EXISTS dubs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT,
+  target TEXT, mode TEXT, path TEXT, duration REAL DEFAULT 0, created INTEGER);
+CREATE TABLE IF NOT EXISTS tts_voice_map(
+  scope TEXT, speaker TEXT, voice_ref TEXT, gender TEXT, confidence REAL DEFAULT 0,
+  source TEXT DEFAULT 'auto', updated INTEGER, PRIMARY KEY(scope, speaker));
+CREATE TABLE IF NOT EXISTS tts_usage(
+  day TEXT, provider TEXT, ok INTEGER DEFAULT 0, fail INTEGER DEFAULT 0, chars INTEGER DEFAULT 0,
+  PRIMARY KEY(day, provider));
+"""
+)
+for _sql in (
+    "ALTER TABLE users ADD COLUMN premium_until INTEGER DEFAULT 0",
+    "ALTER TABLE series ADD COLUMN category TEXT DEFAULT ''",
+    "ALTER TABLE series ADD COLUMN poster TEXT DEFAULT ''",
+    "ALTER TABLE episodes ADD COLUMN duration REAL DEFAULT 0",
+):
+    try:  # eski bazalar uchun
+        _conn.execute(_sql)
+    except sqlite3.OperationalError:
+        pass
+
+
+def _x(sql, args=(), mode=None):
+    with _lock:
+        cur = _conn.execute(sql, args)
+        r = cur.fetchone() if mode == "one" else cur.fetchall() if mode == "all" else cur.lastrowid
+        _conn.commit()
+        return r
+
+
+# --- foydalanuvchilar ---
+def get_lang(uid):
+    r = _x("SELECT lang FROM users WHERE id=?", (uid,), "one")
+    return r["lang"] if r else None
+
+
+def set_lang(uid, lang):
+    _x("INSERT INTO users(id,lang) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET lang=?", (uid, lang, lang))
+
+
+def premium_until(uid) -> int:
+    r = _x("SELECT premium_until FROM users WHERE id=?", (uid,), "one")
+    return int(r["premium_until"] or 0) if r else 0
+
+
+def is_premium(uid) -> bool:
+    return premium_until(uid) > time.time()
+
+
+def add_premium(uid, days):
+    base = max(premium_until(uid), int(time.time()))
+    until = base + days * 86400
+    _x("INSERT INTO users(id,premium_until) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET premium_until=?",
+       (uid, until, until))
+    return until
+
+
+# --- so'rovlar ---
+def add_request(uid, title):
+    return _x("INSERT INTO requests(user_id,title,created) VALUES(?,?,?)", (uid, title, int(time.time())))
+
+
+def open_requests():
+    return _x("SELECT * FROM requests WHERE status='open' ORDER BY id", mode="all")
+
+
+def close_request(rid):
+    r = _x("SELECT * FROM requests WHERE id=? AND status='open'", (rid,), "one")
+    if r:
+        _x("UPDATE requests SET status='done' WHERE id=?", (rid,))
+    return r
+
+
+# --- limit ---
+def jobs_today(uid) -> int:
+    return _x("SELECT COUNT(*) c FROM jobs WHERE user_id=? AND created>?", (uid, int(time.time()) - 86400), "one")["c"]
+
+
+def log_job(uid):
+    _x("INSERT INTO jobs(user_id,created) VALUES(?,?)", (uid, int(time.time())))
+
+
+# --- kategoriyalar ---
+def list_categories():
+    rows = _x("SELECT * FROM categories ORDER BY id", mode="all")
+    if not rows and not get_setting("categories_seeded"):
+        now = int(time.time())
+        for uz, ru in (("Serial", "Сериал"), ("Kino", "Фильм"), ("Anime", "Аниме"), ("Multfilm", "Мультфильм")):
+            _x("INSERT INTO categories(name_uz,name_ru,created) VALUES(?,?,?)", (uz, ru, now))
+        set_setting("categories_seeded", "1")
+        rows = _x("SELECT * FROM categories ORDER BY id", mode="all")
+    return rows
+
+
+def add_category(name_uz: str, name_ru: str = "") -> int:
+    return _x(
+        "INSERT INTO categories(name_uz,name_ru,created) VALUES(?,?,?)",
+        (name_uz.strip(), (name_ru or name_uz).strip(), int(time.time())),
+    )
+
+
+def delete_category(cid: int):
+    _x("DELETE FROM categories WHERE id=?", (cid,))
+
+
+# --- katalog ---
+def create_series(title_uz, title_ru, genre, total, category="", desc_uz="", desc_ru="", poster=""):
+    return _x(
+        "INSERT INTO series(title_uz,title_ru,genre,category,desc_uz,desc_ru,poster,total_eps,created) VALUES(?,?,?,?,?,?,?,?,?)",
+        (title_uz, title_ru, genre, category, desc_uz, desc_ru, poster, total, int(time.time())),
+    )
+
+
+def update_series(
+    sid: int,
+    title_uz: str | None = None,
+    title_ru: str | None = None,
+    genre: str | None = None,
+    category: str | None = None,
+    desc_uz: str | None = None,
+    desc_ru: str | None = None,
+    total_eps: int | None = None,
+    poster: str | None = None,
+) -> bool:
+    fields, vals = [], []
+    for col, val in (
+        ("title_uz", title_uz),
+        ("title_ru", title_ru),
+        ("genre", genre),
+        ("category", category),
+        ("desc_uz", desc_uz),
+        ("desc_ru", desc_ru),
+        ("total_eps", total_eps),
+        ("poster", poster),
+    ):
+        if val is not None:
+            fields.append(f"{col}=?")
+            vals.append(val)
+    if not fields:
+        return False
+    vals.append(sid)
+    _x(f"UPDATE series SET {', '.join(fields)} WHERE id=?", tuple(vals))
+    return True
+
+
+def delete_series(sid: int) -> list[str]:
+    s = get_series(sid)
+    if not s:
+        return []
+    eps = _x("SELECT path FROM episodes WHERE series_id=?", (sid,), "all")
+    paths = [e["path"] for e in eps if e["path"]]
+    if s["poster"]:
+        paths.append(s["poster"])
+    _x("DELETE FROM episodes WHERE series_id=?", (sid,))
+    _x("DELETE FROM series WHERE id=?", (sid,))
+    return paths
+
+
+def list_series():
+    return _x("""SELECT s.*, (SELECT COUNT(DISTINCT ep) FROM episodes e WHERE e.series_id=s.id) AS cnt
+                 FROM series s ORDER BY s.id DESC""", mode="all")
+
+
+def get_series(sid):
+    return _x("SELECT * FROM series WHERE id=?", (sid,), "one")
+
+
+def upsert_episode(sid, ep, lang, path, backup_msg, file_id, duration=0.0):
+    _x("""INSERT INTO episodes(series_id,ep,lang,path,backup_msg,file_id,created,duration) VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(series_id,ep,lang) DO UPDATE SET path=?,backup_msg=?,file_id=?,duration=?""",
+       (sid, ep, lang, path, backup_msg, file_id, int(time.time()), float(duration),
+        path, backup_msg, file_id, float(duration)))
+
+
+def all_episodes():
+    return _x("SELECT id,series_id,ep,lang,path,duration FROM episodes ORDER BY id", (), "all")
+
+
+def set_episode_duration(eid, duration):
+    _x("UPDATE episodes SET duration=? WHERE id=?", (float(duration), eid))
+
+
+def all_dubs():
+    return _x("SELECT id,path,duration FROM dubs ORDER BY id", (), "all")
+
+
+def set_dub_duration(did, duration):
+    _x("UPDATE dubs SET duration=? WHERE id=?", (float(duration), did))
+
+
+def episodes_of(sid):
+    return _x("SELECT id,ep,lang FROM episodes WHERE series_id=? ORDER BY ep", (sid,), "all")
+
+
+def get_episode(sid, ep, lang):
+    return _x("SELECT * FROM episodes WHERE series_id=? AND ep=? AND lang=?", (sid, ep, lang), "one")
+
+
+def episode_by_id(eid):
+    return _x("SELECT * FROM episodes WHERE id=?", (eid,), "one")
+
+
+def delete_episode(eid: int) -> str | None:
+    ep = episode_by_id(eid)
+    if not ep:
+        return None
+    _x("DELETE FROM episodes WHERE id=?", (eid,))
+    return ep["path"]
+
+
+# --- foydalanuvchi dublyajlari (Mini App uchun) ---
+def add_dub(uid: int, title: str, target: str, mode: str, path: str, duration: float = 0.0) -> int:
+    return _x(
+        "INSERT INTO dubs(user_id,title,target,mode,path,duration,created) VALUES(?,?,?,?,?,?,?)",
+        (uid, title, target, mode, path, float(duration), int(time.time())),
+    )
+
+
+def list_dubs(uid: int, limit: int = 30):
+    return _x("SELECT * FROM dubs WHERE user_id=? ORDER BY id DESC LIMIT ?", (uid, limit), "all")
+
+
+def get_dub(did: int):
+    return _x("SELECT * FROM dubs WHERE id=?", (did,), "one")
+
+
+def update_dub(did: int, title: str):
+    _x("UPDATE dubs SET title=? WHERE id=?", (title.strip()[:80], did))
+
+
+def delete_dub(did: int) -> str | None:
+    d = get_dub(did)
+    if not d:
+        return None
+    _x("DELETE FROM dubs WHERE id=?", (did,))
+    return d["path"]
+
+
+def snapshot(path):
+    """Ishlayotgan bazaning xavfsiz nusxasi (backup uchun)."""
+    with _lock:
+        dst = sqlite3.connect(path)
+        _conn.backup(dst)
+        dst.close()
+
+
+# --- sozlamalar (admin o'zgartiradi) ---
+def get_setting(key):
+    r = _x("SELECT value FROM settings WHERE key=?", (key,), "one")
+    return r["value"] if r else None
+
+
+def set_setting(key, value):
+    _x("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=?", (key, value, value))
+
+
+def del_setting(key):
+    _x("DELETE FROM settings WHERE key=?", (key,))
+
+
+def all_settings():
+    return {r["key"]: r["value"] for r in _x("SELECT * FROM settings", mode="all")}
+
+
+# --- referal ---
+def ensure_user(uid) -> bool:
+    """Yangi foydalanuvchi bo'lsa True."""
+    with _lock:
+        cur = _conn.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
+        _conn.commit()
+        return cur.rowcount == 1
+
+
+def user_exists(uid) -> bool:
+    return _x("SELECT 1 FROM users WHERE id=?", (uid,), "one") is not None
+
+
+def add_referral(inviter, invitee) -> bool:
+    with _lock:
+        cur = _conn.execute("INSERT OR IGNORE INTO referrals(invitee,inviter,created) VALUES(?,?,?)",
+                            (invitee, inviter, int(time.time())))
+        _conn.commit()
+        return cur.rowcount == 1
+
+
+def ref_count(inviter) -> int:
+    return _x("SELECT COUNT(*) c FROM referrals WHERE inviter=?", (inviter,), "one")["c"]
+
+
+def revoke_premium(uid):
+    _x("UPDATE users SET premium_until=0 WHERE id=?", (uid,))
+
+
+def stats():
+    q = lambda sql, a=(): _x(sql, a, "one")[0]
+    now = int(time.time())
+    return {"users": q("SELECT COUNT(*) FROM users"),
+            "premium": q("SELECT COUNT(*) FROM users WHERE premium_until>?", (now,)),
+            "referrals": q("SELECT COUNT(*) FROM referrals"),
+            "jobs_today": q("SELECT COUNT(*) FROM jobs WHERE created>?", (now - 86400,)),
+            "series": q("SELECT COUNT(*) FROM series"),
+            "episodes": q("SELECT COUNT(*) FROM episodes"),
+            "dubs": q("SELECT COUNT(*) FROM dubs"),
+            "open_requests": q("SELECT COUNT(*) FROM requests WHERE status='open'")}
+
+
+# --- TTS: personaj ovozlari va sarf statistikasi ---
+def tts_binding_get(scope, speaker):
+    r = _x("SELECT scope,speaker,voice_ref,gender,confidence,source FROM tts_voice_map WHERE scope=? AND speaker=?",
+           (scope, speaker), "one")
+    return dict(r) if r else None
+
+
+def tts_binding_set(scope, speaker, voice_ref, gender, confidence, source, updated):
+    _x("INSERT INTO tts_voice_map(scope,speaker,voice_ref,gender,confidence,source,updated) VALUES(?,?,?,?,?,?,?) "
+       "ON CONFLICT(scope,speaker) DO UPDATE SET voice_ref=excluded.voice_ref, gender=excluded.gender, "
+       "confidence=excluded.confidence, source=excluded.source, updated=excluded.updated",
+       (scope, speaker, voice_ref, gender, confidence, source, updated))
+
+
+def tts_binding_delete(scope, speaker):
+    _x("DELETE FROM tts_voice_map WHERE scope=? AND speaker=?", (scope, speaker))
+
+
+def tts_binding_list(scope):
+    rows = _x("SELECT scope,speaker,voice_ref,gender,confidence,source FROM tts_voice_map WHERE scope=? ORDER BY speaker",
+              (scope,), "all")
+    return [dict(r) for r in rows]
+
+
+def tts_usage_add(provider, ok, fail, chars):
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    _x("INSERT INTO tts_usage(day,provider,ok,fail,chars) VALUES(?,?,?,?,?) "
+       "ON CONFLICT(day,provider) DO UPDATE SET ok=ok+excluded.ok, fail=fail+excluded.fail, chars=chars+excluded.chars",
+       (day, provider, ok, fail, chars))
+
+
+def tts_usage_chars_today(provider):
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    r = _x("SELECT chars FROM tts_usage WHERE day=? AND provider=?", (day, provider), "one")
+    return int(r["chars"]) if r else 0
+
+
+def tts_usage_summary(days=7):
+    rows = _x("SELECT day,provider,ok,fail,chars FROM tts_usage ORDER BY day DESC, provider LIMIT ?", (days * 12,), "all")
+    return [(r["day"], r["provider"], r["ok"], r["fail"], r["chars"]) for r in rows]

@@ -1,0 +1,70 @@
+# Dubzo — dublyaj boti + mini app (uz / ru)
+
+## Ishga tushirish
+```
+sudo apt install ffmpeg
+pip install -r requirements.txt
+cp .env.example .env   # to'ldiring
+export $(grep -v '^#' .env | sed 's/ #.*//' | xargs) && python main.py
+```
+Mini app uchun HTTPS manzil kerak (`WEBAPP_URL`): Render/Fly/Cloudflare Tunnel va hokazo.
+Bot ichidagi bitta jarayon: bot + API + mini app (PORT).
+
+## Sozlamalar va rejimlar
+- Faqat `BOT_TOKEN` va `ADMIN_IDS` majburiy. `.env` avtomatik o'qiladi; qolgan hamma narsa ixtiyoriy.
+- Ustuvorlik: botda `/set` (baza) > muhit/.env > standart.
+- Rejim avtomatik: ommaviy manzil topilsa (PUBLIC_URL, Render, Railway, Fly) — webhook, aks holda polling.
+- **Webhook / Polling admin panelda:** `/admin` → 🌐 Webhook / Polling (yoki Mini App → 🛠 Admin → 🌐 Bot rejimi).
+  📡 Polling (manzil kerak emas) · 🌐 Webhook (doimiy https manzil) · ♻️ Avto. Tanlov bazada saqlanadi, qayta ishga
+  tushganda ham amal qiladi. Buyruqlar: `/mode polling|webhook [https://manzil]|auto`, `/webhook`.
+  Manzil ishlamasa webhook o'rnatilmaydi (bot "o'chib" qolmasligi uchun). Avto-tunnel manzili vaqtinchalik —
+  u bilan polling afzal; webhook uchun o'z domeningizni (Render/Railway/Fly) kiriting.
+
+## Admin ishlashi
+1. `/newseries Sarlavha | Заголовок | Janr | 50`
+2. **Katta video (20 MB dan ortiq) — Mini App orqali:** 📱 Mini App → 🛠 Admin → 🎞 Seriallar → serial → «⬆️ Qism yuklash».
+   Hajm cheklovisiz, 8 MB bo'laklab yuklanadi, internet uzilsa o'sha joydan davom etadi. Telegram bot esa
+   20 MB dan kattasini yuklab bera olmaydi (shuning uchun avval qism qo'shilmas edi).
+   Kichik video uchun botga yuborish ham ishlaydi, caption: `<serial_id> <qism> <uz|ru> <raw|dub|dubonly>`
+   - raw: tayyor dublyajli video, shunchaki saqlanadi
+   - dub: dublyaj + asl ovoz/musiqa past; dubonly: faqat dublyaj
+3. Video: serverda `STORAGE_DIR` ga + backup kanalga (#s1 #e005 #uz teglari bilan) saqlanadi.
+4. `/plan week 7 100`, `/plan month 30 300` — Premium narxi (Stars) va muddati; `/grant ID KUN`, `/revoke ID`.
+5. Referal: `/set ref_days 2` (har bir yangi do'st uchun kun), `/set ref_max 50` (cheklov). `/admin` — barcha buyruqlar.
+6. Baza har 6 soatda backup kanalga yuboriladi. `/series`, `/requests`, `/done <id>`.
+
+## Foydalanuvchi
+- Mini app: katalog, qismlar, ovoz tili (uz/ru), reklama (Adsgram), Premium (Telegram Stars) — reklamasiz.
+- Botda: o'z videosini dublyaj qildirish, kino so'rash.
+
+## Himoya (nimani qiladi / nimani QILOLMAYDI)
+- Botdan yuborilgan videolar `protect_content` bilan: saqlash/forward yo'q.
+- Mini app: yuklab olish tugmasi yo'q, imzolangan 2 soatlik havola (foydalanuvchiga bog'langan), 
+  har bir kadrda harakatlanuvchi foydalanuvchi ID suv belgisi, ilova yopilganda pauza.
+- Ekranni yozib olish yoki skrinshotni brauzer/web-view darajasida 100% to'sib bo'lmaydi;
+  suv belgisi esa sizib chiqqan nusxani kim tarqatganini aniqlashga yordam beradi.
+- DRM (Widevine) kerak bo'lsa, pullik video xizmat (Mux, Bunny Stream, Cloudflare Stream) ulanadi.
+
+## Cheklovlar
+- Telegram orqali yuklab olish 20 MB (admin uchun ham): katta qismlar uchun o'z Bot API serveri (`BOT_API_URL`).
+- Bepul serverda disk kichik: video hajmi o'sganda Cloudflare R2/Backblaze ga o'tkazish kerak.
+- Dublyaj tezligi va rejimlari:
+  - **Bulut rejimi** (`cloud_dub.py`, Termux va kuchsiz serverlar uchun `requirements-light.txt`): Groq Whisper API (`GROQ_API_KEY`) + Azure/Google tarjima + `edge-tts` + sof Python F0 ovoz jinsi aniqlash (`numpy`/`librosa`/`pydub`/`faster-whisper` kerak emas). Botda `/set groq_api_key ...` yoki `.env` orqali yoqiladi.
+  - **Lokal rejim** (`faster-whisper` + `librosa` + `pydub`): `DUB_BACKEND=local` yoki `GROQ_API_KEY` bo'lmaganda.
+  - Eng katta tezlik — qismlarni oldindan dublyaj qilish: tomoshabin kutmaydi.
+- Faqat sizda huquq bor yoki litsenziyalangan kontentni joylang.
+
+## O'zbekcha dublyaj sifati va personajlar ovozi
+- Dublyaj tili standart bo'yicha **faqat o'zbekcha** (`dub_langs=uz`; ruscha kerak bo'lsa `/set dub_langs uz,ru`).
+- Har bir personaj alohida ovoz oladi (standart 6 tagacha, `/set max_speakers 4..8`). Mayda "tasodifiy" personajlar
+  eng yaqin asosiy personajga qo'shiladi, shunda ovoz sakramaydi.
+- **Tabiiy ovoz uchun ElevenLabs kerak** (o'zbekcha uchun v3 va undan yangi modellar). Bepul Edge-TTS da o'zbekcha
+  faqat 2 ta ovoz bor (Sardor, Madina): 4+ personaj bo'lsa ular faqat balandlik/tempi bilan ajratiladi, bu robotroq.
+  1. `/set elevenlabs_api_key KALIT`
+  2. ElevenLabs Voice Library'dan o'zbekcha ovozlarni «My Voices»ga qo'shing va ID larini kiriting:
+     `/set el_voices_male ID1,ID2,ID3`, `/set el_voices_female ID1,ID2` (🎙 Dublyaj & Tarjima → 👨/👩 tugmalari).
+     Birinchi ovoz eng ko'p gapiradigan personajga beriladi.
+  3. Ovozlar kiritilmasa va klonlash ON bo'lsa — har personajning asl ovozi klonlanadi (pullik tarif kerak).
+- Tarjima: kontekstli (butun suhbat), `sen/siz` izchil, raqamlar so'z bilan, har bir qator uchun belgilar chegarasi.
+  Joyiga sig'maydigan qatorlar ovozlashtirishdan oldin qisqartiriladi, shuning uchun nutq tezlatilmaydi (ko'pi bilan 1.3x).
+- Model nomi `/set elevenlabs_model ...` orqali o'zgaradi (ElevenLabs'ning yangi o'zbekchani qo'llovchi modeli chiqsa).

@@ -1,0 +1,634 @@
+import asyncio
+import logging
+import re
+import shutil
+import signal
+import tempfile
+import time
+from pathlib import Path
+
+import uvicorn
+from aiogram import Bot, F
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (CallbackQuery, FSInputFile, InlineKeyboardButton,
+                           InlineKeyboardMarkup, KeyboardButton, MenuButtonWebApp,
+                           Message, PreCheckoutQuery, ReplyKeyboardMarkup, WebAppInfo)
+
+import config as cfg  # birinchi bo'lib: .env ni o'qiydi
+import api
+import db
+import pipeline
+import webvideo
+import runner
+import jobs
+import library
+import tts_bridge
+import tunnel
+from admin import IsAdmin, router as admin_router
+from tts_admin import router as tts_admin_router
+from i18n import all_langs, t
+
+logging.basicConfig(level=logging.INFO)
+dp = runner.dp
+
+# Taniladigan, lekin yuklab OLINMAYDIGAN himoyalangan platformalar
+BLOCKED = {"reelshort": "ReelShort", "karatv": "KaraTV", "netflix": "Netflix", "youtube": "YouTube",
+           "youtu.be": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
+URL_RE = re.compile(r"https?://\S+", re.I)
+ADMIN_CAP = r"^\s*(\d+)\s+(\d+)\s+(uz|ru)\s+(raw|dub|dubonly)\s*$"
+
+
+class S(StatesGroup):
+    request = State()
+
+
+Job = runner.Job  # bot ham, web yuklash ham shu navbatdan foydalanadi
+TG_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # oddiy Bot API: faqat 20 MB gacha fayl yuklab olinadi
+
+queue: asyncio.Queue = runner.queue
+
+
+def _valid_webapp_url() -> str:
+    url = cfg.webapp_url()
+    return url if url.startswith("https://") else ""
+
+
+def menu(lang: str, uid: int | None = None) -> ReplyKeyboardMarkup:
+    rows = []
+    url = _valid_webapp_url()
+    if url:
+        rows.append([KeyboardButton(text=t(lang, "btn_app"), web_app=WebAppInfo(url=url))])
+    if uid is None or cfg.dub_allowed(uid):
+        rows.append([KeyboardButton(text=t(lang, "btn_dub")), KeyboardButton(text=t(lang, "btn_req"))])
+    else:
+        rows.append([KeyboardButton(text=t(lang, "btn_req"))])
+    rows.append([KeyboardButton(text=t(lang, "btn_ref")), KeyboardButton(text=t(lang, "btn_lang"))])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def start_inline_kb(lang: str, uid: int) -> InlineKeyboardMarkup | None:
+    url = _valid_webapp_url()
+    if url:
+        return InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=t(lang, "btn_app"), web_app=WebAppInfo(url=url)),
+        ]])
+    if cfg.is_admin(uid):
+        return InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=t(lang, "btn_app"), callback_data="app:setup"),
+        ]])
+    return None
+
+
+async def send_welcome(m: Message, lang: str, uid: int):
+    ikb = start_inline_kb(lang, uid)
+    if ikb:
+        await m.answer(t(lang, "menu_ready"), reply_markup=menu(lang, m.from_user.id))
+        await m.answer(welcome_text(lang), reply_markup=ikb)
+    else:
+        await m.answer(welcome_text(lang), reply_markup=menu(lang, m.from_user.id))
+
+
+def lang_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang:uz"),
+        InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang:ru")]])
+
+
+def L(uid: int) -> str:
+    return db.get_lang(uid) or "uz"
+
+
+def welcome_text(lang: str) -> str:
+    return cfg.get(f"welcome_{lang}") or t(lang, "welcome")
+
+
+# ---------- /start + referal ----------
+@dp.message(CommandStart())
+async def start(m: Message, state: FSMContext, command: CommandObject, bot: Bot):
+    await state.clear()
+    uid = m.from_user.id
+    is_new = db.ensure_user(uid)
+    arg = command.args or ""
+    if is_new and arg.startswith("ref_") and arg[4:].isdigit():
+        inviter = int(arg[4:])
+        if inviter != uid and db.user_exists(inviter) and db.add_referral(inviter, uid):
+            if db.ref_count(inviter) <= cfg.get_int("ref_max", 50):
+                days = cfg.get_int("ref_days", 1)
+                if days > 0:
+                    db.add_premium(inviter, days)
+                try:
+                    await bot.send_message(inviter, t(L(inviter), "ref_reward", days=days))
+                except Exception:
+                    pass
+    if db.get_lang(uid):
+        lang = L(uid)
+        await send_welcome(m, lang, uid)
+    else:
+        await m.answer(t("uz", "choose_lang"), reply_markup=lang_kb())
+
+
+@dp.message(Command("ref"))
+@dp.message(F.text.in_(all_langs("btn_ref")))
+async def ref_cmd(m: Message, bot: Bot):
+    lang = L(m.from_user.id)
+    me = await bot.me()
+    await m.answer(t(lang, "ref_text", days=cfg.get_int("ref_days", 1),
+                     link=f"https://t.me/{me.username}?start=ref_{m.from_user.id}",
+                     count=db.ref_count(m.from_user.id)))
+
+
+@dp.message(F.text.in_(all_langs("btn_lang")))
+async def change_lang(m: Message):
+    await m.answer(t("uz", "choose_lang"), reply_markup=lang_kb())
+
+
+@dp.callback_query(F.data.startswith("lang:"))
+async def set_lang(c: CallbackQuery):
+    lang = c.data.split(":")[1]
+    db.set_lang(c.from_user.id, lang)
+    await send_welcome(c.message, lang, c.from_user.id)
+    await c.answer()
+
+
+@dp.callback_query(F.data == "app:setup")
+async def app_setup_hint(c: CallbackQuery):
+    if not cfg.is_admin(c.from_user.id):
+        return await c.answer("⛔ Faqat admin uchun", show_alert=True)
+    lang = L(c.from_user.id)
+    st = tunnel.status()
+    if st.get("error"):
+        await c.answer(f"⚠️ Avto-tunnel xatosi: {str(st['error'])[:160]}", show_alert=True)
+    elif (cfg.get("auto_tunnel") or "1").lower() not in ("0", "off", "false"):
+        await tunnel.ensure_running(c.bot, cfg.get_int("port", 8000))
+        await c.answer("⏳ Mini App URL avtomatik olinmoqda, 5-10 soniyadan keyin /start bosing.", show_alert=True)
+    else:
+        await c.answer(t(lang, "app_not_set_admin"), show_alert=True)
+
+
+@dp.message(F.text.in_(all_langs("btn_dub")))
+async def ask_video(m: Message):
+    if not cfg.dub_allowed(m.from_user.id):
+        return await m.answer(t(L(m.from_user.id), "dub_closed"))
+    await m.answer(t(L(m.from_user.id), "send_video", minutes=cfg.get_int("max_minutes", 10)))
+
+
+# ---------- Admin: katalog ----------
+@dp.message(Command("newseries"), IsAdmin())
+async def new_series(m: Message, command: CommandObject):
+    parts = [p.strip() for p in (command.args or "").split("|")]
+    if len(parts) == 4 and parts[3].isdigit():
+        sid = db.create_series(parts[0], parts[1], parts[2], int(parts[3]), category=parts[2])
+    elif len(parts) == 5 and parts[4].isdigit():
+        sid = db.create_series(parts[0], parts[1], parts[3], int(parts[4]), category=parts[2])
+    else:
+        return await m.answer("/newseries Sarlavha uz | Заголовок ru | Kategoriya | qismlar soni")
+    await m.answer(f"✅ Serial №{sid}\nVideo yuborish: caption = {sid} <qism> <uz|ru> <raw|dub|dubonly>")
+
+
+@dp.message(Command("series"), IsAdmin())
+async def series_cmd(m: Message):
+    rows = db.list_series()
+    await m.answer("\n".join(f"№{s['id']} {s['title_uz']} — {s['cnt']}/{s['total_eps']}" for s in rows) or "—")
+
+
+@dp.message(IsAdmin(), F.caption.regexp(ADMIN_CAP), F.video | F.document)
+async def admin_upload(m: Message):
+    sid, ep, lang, kind = re.match(ADMIN_CAP, m.caption).groups()
+    if not db.get_series(int(sid)):
+        return await m.answer("Serial topilmadi / /newseries")
+    v = m.video or m.document
+    size = getattr(v, "file_size", 0) or 0
+    if size > TG_DOWNLOAD_LIMIT and not cfg.get("bot_api_url"):
+        mb = size / 1024 / 1024
+        return await m.answer(
+            f"⚠️ Fayl {mb:.0f} MB. Telegram bot 20 MB dan kattasini yuklab bera olmaydi — shuning uchun avval qism "
+            "qo'shilmayotgan edi.\n\n"
+            "✅ Yechim: 📱 Mini App → 🛠 Admin → 🎞 Seriallar → serial → «⬆️ Qism yuklash» "
+            "(hajm cheklovisiz, bo'laklab yuklaydi, uzilsa davom ettiradi).\n"
+            "Yoki o'z Bot API serveringizni ulang (BOT_API_URL).")
+    mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
+    await queue.put(Job(m.chat.id, m.from_user.id, "uz", v.file_id, lang, mode, int(sid), int(ep)))
+    await m.answer(f"✅ Navbatga qo'shildi: №{sid}, {ep}-qism, {lang}, {kind}")
+
+
+# ---------- Admin: botdagi videoni serialga qo'shish (tugmalar orqali) ----------
+KIND_LABEL = {"raw": "✅ Tayyor video (o'zgartirmasdan)", "dub": "🎙 Dublyaj + orqa fon", "dubonly": "🎙 Faqat dublyaj"}
+
+
+def _next_ep(sid: int) -> int:
+    return max((int(r["ep"]) for r in db.episodes_of(sid)), default=0) + 1
+
+
+def _ep_view(sid: int, ep: int):
+    s = db.get_series(sid)
+    title = (s["title_uz"] if s else str(sid))
+    rows = [[InlineKeyboardButton(text="➖", callback_data=f"ad:e:{sid}:{max(1, ep - 1)}"),
+             InlineKeyboardButton(text=f"{ep}-qism", callback_data="ad:noop"),
+             InlineKeyboardButton(text="➕", callback_data=f"ad:e:{sid}:{ep + 1}")]]
+    rows += [[InlineKeyboardButton(text=lbl, callback_data=f"ad:go:{sid}:{ep}:{k}")] for k, lbl in KIND_LABEL.items()]
+    rows.append([InlineKeyboardButton(text="⬅️ Boshqa serial", callback_data="ad:add")])
+    return f"№{sid} «{title}»\nQaysi qism sifatida qo'shamiz?", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.callback_query(F.data == "ad:add")
+async def ad_pick_series(c: CallbackQuery, state: FSMContext):
+    if not cfg.is_admin(c.from_user.id):
+        return await c.answer()
+    if "file_id" not in await state.get_data():
+        return await c.answer("Avval video yuboring", show_alert=True)
+    rows = [[InlineKeyboardButton(text=f"№{s['id']} {s['title_uz'][:28]} — {s['cnt']}/{s['total_eps']}", callback_data=f"ad:s:{s['id']}")]
+            for s in db.list_series()[:30]]
+    if not rows:
+        return await c.answer("Serial yo'q. Avval: /newseries", show_alert=True)
+    await c.message.edit_text("Qaysi serialga qo'shamiz?", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await c.answer()
+
+
+@dp.callback_query(F.data.startswith("ad:s:"))
+async def ad_series(c: CallbackQuery):
+    if not cfg.is_admin(c.from_user.id):
+        return await c.answer()
+    sid = int(c.data.split(":")[2])
+    if not db.get_series(sid):
+        return await c.answer("Serial topilmadi", show_alert=True)
+    text, kb = _ep_view(sid, _next_ep(sid))
+    await c.message.edit_text(text, reply_markup=kb)
+    await c.answer()
+
+
+@dp.callback_query(F.data.startswith("ad:e:"))
+async def ad_ep(c: CallbackQuery):
+    if not cfg.is_admin(c.from_user.id):
+        return await c.answer()
+    _, _, sid, ep = c.data.split(":")
+    text, kb = _ep_view(int(sid), int(ep))
+    await c.message.edit_text(text, reply_markup=kb)
+    await c.answer()
+
+
+@dp.callback_query(F.data == "ad:noop")
+async def ad_noop(c: CallbackQuery):
+    await c.answer()
+
+
+@dp.callback_query(F.data.startswith("ad:go:"))
+async def ad_go(c: CallbackQuery, state: FSMContext):
+    if not cfg.is_admin(c.from_user.id):
+        return await c.answer()
+    _, _, sid, ep, kind = c.data.split(":")
+    data = await state.get_data()
+    if "file_id" not in data or kind not in KIND_LABEL or not db.get_series(int(sid)):
+        return await c.answer("Video topilmadi — qaytadan yuboring", show_alert=True)
+    size = int(data.get("size") or 0)
+    if size > TG_DOWNLOAD_LIMIT and not cfg.get("bot_api_url"):
+        return await c.answer(f"Fayl {size / 1048576:.0f} MB — bot 20 MB dan kattasini ololmaydi. "
+                              "Mini App → Admin → Seriallar → «Qism yuklash» dan foydalaning.", show_alert=True)
+    lang = (cfg.dub_langs() or ["uz"])[0]
+    await state.clear()
+    mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
+    await queue.put(Job(c.message.chat.id, c.from_user.id, "uz", data["file_id"], lang, mode, int(sid), int(ep)))
+    await c.message.edit_text(f"✅ Navbatga qo'shildi: №{sid}, {ep}-qism, {lang}, {KIND_LABEL[kind]}")
+    await c.answer()
+
+
+# ---------- Foydalanuvchi: video dublyaj ----------
+@dp.message(F.video | (F.document & F.document.mime_type.startswith("video/")))
+async def got_video(m: Message, state: FSMContext):
+    lang = L(m.from_user.id)
+    if not cfg.dub_allowed(m.from_user.id):
+        return await m.answer(t(lang, "dub_closed"))
+    admin = cfg.is_admin(m.from_user.id)
+    ready = pipeline.is_ready()
+    if not ready and not admin:
+        return await m.answer(t(lang, "fail"))
+    v = m.video or m.document
+    mx = cfg.get_int("max_minutes", 10)
+    if not admin and (getattr(v, "duration", 0) or 0) > mx * 60:
+        return await m.answer(t(lang, "too_long", minutes=mx))
+    daily = cfg.get_int("daily_limit", 5)
+    if db.jobs_today(m.from_user.id) >= daily and not cfg.is_admin(m.from_user.id):
+        return await m.answer(t(lang, "limit", n=daily))
+    title = (getattr(v, "file_name", None) or m.caption or "Video")[:80]
+    await state.update_data(file_id=v.file_id, title=title, size=getattr(v, "file_size", 0) or 0)
+    rows = []
+    for tg in (cfg.dub_langs() if ready else []):  # standart: faqat o'zbekcha
+        rows.append([InlineKeyboardButton(text=t(lang, f"quick_{tg}"), callback_data=f"qd:{tg}:bg"),
+                     InlineKeyboardButton(text=t(lang, f"quick_{tg}_only"), callback_data=f"qd:{tg}:only")])
+    if cfg.is_admin(m.from_user.id):      # admin: tayyor videoni to'g'ridan-to'g'ri serialga qo'shish
+        rows.append([InlineKeyboardButton(text="➕ Serialga qo'shish", callback_data="ad:add")])
+    note = "" if ready else "\n\nℹ️ Dublyaj kaliti (GROQ_API_KEY) yo'q — faqat tayyor videoni qo'shish mumkin."
+    await m.answer(t(lang, "choose_target") + note, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@dp.callback_query(F.data.startswith("qd:"))
+async def quick_dub(c: CallbackQuery, state: FSMContext):
+    lang = L(c.from_user.id)
+    if not cfg.dub_allowed(c.from_user.id):
+        return await c.answer(t(lang, "dub_closed"), show_alert=True)
+    data = await state.get_data()
+    if "file_id" not in data:
+        return await c.answer("—")
+    _, target, mode = c.data.split(":", 2)
+    if target not in cfg.dub_langs() or mode not in ("bg", "only"):
+        return await c.answer("—")
+    job = Job(c.message.chat.id, c.from_user.id, lang, data["file_id"], target, mode, title=data.get("title", "Video"))
+    await state.clear()
+    db.log_job(c.from_user.id)
+    await queue.put(job)
+    await c.message.edit_text(t(lang, "queued", pos=queue.qsize()))
+    await c.answer()
+
+
+@dp.callback_query(F.data.startswith("tgt:"))
+async def chose_target(c: CallbackQuery, state: FSMContext):
+    lang = L(c.from_user.id)
+    if not cfg.dub_allowed(c.from_user.id):
+        return await c.answer(t(lang, "dub_closed"), show_alert=True)
+    await state.update_data(target=c.data.split(":")[1])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=t(lang, "mode_bg"), callback_data="mode:bg")],
+        [InlineKeyboardButton(text=t(lang, "mode_only"), callback_data="mode:only")]])
+    await c.message.edit_text(t(lang, "choose_mode"), reply_markup=kb)
+    await c.answer()
+
+
+@dp.callback_query(F.data.startswith("mode:"))
+async def chose_mode(c: CallbackQuery, state: FSMContext):
+    lang = L(c.from_user.id)
+    if not cfg.dub_allowed(c.from_user.id):
+        return await c.answer(t(lang, "dub_closed"), show_alert=True)
+    data = await state.get_data()
+    if "file_id" not in data or "target" not in data:
+        return await c.answer("—")
+    job = Job(c.message.chat.id, c.from_user.id, lang, data["file_id"], data["target"], c.data.split(":")[1], title=data.get("title", "Video"))
+    await state.clear()
+    db.log_job(c.from_user.id)
+    await queue.put(job)
+    await c.message.edit_text(t(lang, "queued", pos=queue.qsize()))
+    await c.answer()
+
+
+# ---------- Kino so'rash ----------
+@dp.message(F.text.in_(all_langs("btn_req")))
+async def req_start(m: Message, state: FSMContext):
+    await state.set_state(S.request)
+    await m.answer(t(L(m.from_user.id), "ask_req"))
+
+
+@dp.message(S.request, F.text)
+async def req_save(m: Message, state: FSMContext, bot: Bot):
+    lang = L(m.from_user.id)
+    title = m.text.strip()[:200]
+    rid = db.add_request(m.from_user.id, title)
+    await state.clear()
+    await m.answer(t(lang, "req_saved", id=rid), reply_markup=menu(lang, m.from_user.id))
+    for a in cfg.admins():
+        try:
+            await bot.send_message(a, f"🎞 So'rov №{rid}\n{title}\nUser: {m.from_user.id}\n\n/done {rid}")
+        except Exception:
+            pass
+
+
+@dp.message(Command("requests"), IsAdmin())
+async def list_req(m: Message):
+    rows = db.open_requests()
+    await m.answer("\n".join(f"№{r['id']}: {r['title']}" for r in rows) or "—")
+
+
+@dp.message(Command("done"), IsAdmin())
+async def done_req(m: Message, command: CommandObject, bot: Bot):
+    if not (command.args or "").strip().isdigit():
+        return await m.answer("/done <id>")
+    r = db.close_request(int(command.args))
+    if r:
+        await bot.send_message(r["user_id"], t(L(r["user_id"]), "req_done", title=r["title"]))
+        await m.answer("OK")
+
+
+# ---------- Premium (Telegram Stars) ----------
+@dp.pre_checkout_query()
+async def pre_checkout(q: PreCheckoutQuery):
+    await q.answer(ok=True)
+
+
+@dp.message(F.successful_payment)
+async def paid(m: Message):
+    days = int(m.successful_payment.invoice_payload.split(":")[1])
+    db.add_premium(m.from_user.id, days)
+    await m.answer(t(L(m.from_user.id), "premium_ok", days=days))
+
+
+# ---------- Havolalar ----------
+@dp.message(StateFilter(None), F.text.regexp(URL_RE))
+async def link(m: Message):
+    lang = L(m.from_user.id)
+    low = m.text.lower()
+    for key, name in BLOCKED.items():
+        if key in low:
+            return await m.answer(t(lang, "link_blocked", site=name))
+    await m.answer(t(lang, "link_other"))
+
+
+dp.include_router(admin_router)
+dp.include_router(tts_admin_router)
+
+
+async def _fix_library_startup():
+    """Eski qism/dublyajlarni (moov oxirida bo'lganlarini) fonda tuzatadi: 00:00 va sekin yuklanish."""
+    await asyncio.sleep(20)
+    try:
+        st = await asyncio.to_thread(webvideo.fix_library, db)
+        logging.info("webvideo: kutubxona tekshirildi %s", st)
+    except Exception:
+        logging.exception("webvideo kutubxona tuzatish xatosi")
+
+
+@dp.message(Command("fixvideos"), IsAdmin())
+async def cmd_fixvideos(m: Message):
+    await m.answer("⏳ Barcha qism va dublyajlar Mini App uchun tekshirilmoqda (faststart + davomiylik)...")
+    st = await asyncio.to_thread(webvideo.fix_library, db)
+    await m.answer("✅ Tayyor: tekshirildi {checked}, tuzatildi {remux}, qayta kodlandi {transcode}, "
+                   "avvaldan yaxshi {ok}, fayl yo'q {missing}, xato {failed}".format(**st))
+
+
+async def backup_db_loop(bot: Bot):
+    while True:
+        await asyncio.sleep(6 * 3600)
+        if runner.parse_chat_id(cfg.get("backup_channel_id")) is not None:
+            await runner.send_db_backup(bot)
+
+
+# ---------- Navbat ishchisi ----------
+DL_TRIES = 3
+
+
+async def download_with_retry(bot: Bot, job: Job, dest: str) -> bool:
+    """aiogram'ning standart yuklash timeouti BUTUN yuklash uchun 30 s: sekin tarmoqda TimeoutError berardi.
+    Bu yerda 15 daqiqa va 3 urinish. False = fayl 20 MB dan katta (Bot API rad etdi)."""
+    last: Exception | None = None
+    for n in range(1, DL_TRIES + 1):
+        try:
+            await bot.download(job.file_id, destination=dest, timeout=900)
+            return True
+        except TelegramBadRequest:
+            return False
+        except (asyncio.TimeoutError, TimeoutError, TelegramNetworkError, OSError) as e:
+            last = e
+            logging.warning("download urinish %d/%d: %s: %s", n, DL_TRIES, type(e).__name__, e)
+            if n < DL_TRIES:
+                try:
+                    await bot.send_message(job.chat_id, t(job.lang, "dl_retry", n=n + 1, max=DL_TRIES))
+                except Exception:
+                    pass
+                await asyncio.sleep(3 * n)
+    raise RuntimeError(f"Telegramdan yuklab bo'lmadi: {type(last).__name__}") from last
+
+
+async def worker(bot: Bot, n: int = 0):
+    loop = asyncio.get_running_loop()
+    while True:
+        job: Job = await queue.get()
+        tmp = tempfile.mkdtemp(prefix="dubzo_")
+        status_msg = None
+        tkey = jobs.tracker.start(job, n)
+        ok, err = False, ""
+        try:
+            if not job.series_id:
+                status_msg = await bot.send_message(job.chat_id, t(job.lang, "working"))
+            src = str(Path(tmp) / "in.mp4")
+            if job.local_path:  # web orqali yuklangan (Telegram chegarasiz)
+                await asyncio.to_thread(shutil.move, job.local_path, src)
+            else:
+                try:
+                    got = await download_with_retry(bot, job, src)
+                except RuntimeError:
+                    got = None
+                if got is not True:
+                    try:
+                        await bot.send_message(job.chat_id, t(job.lang, "too_big" if got is False else "dl_fail"))
+                    except Exception:
+                        logging.exception("download msg send failed")
+                    continue
+            if job.mode == "raw":
+                out = src
+            else:
+                out = str(Path(tmp) / "out.mp4")
+                async def _upd(st: str):
+                    if status_msg:
+                        try:
+                            await status_msg.edit_text(t(job.lang, f"stage_{st}"))
+                        except Exception:
+                            pass
+
+                def on_stage(st: str):
+                    jobs.tracker.stage(tkey, st)
+                    if status_msg:
+                        loop.call_soon_threadsafe(lambda s=st: asyncio.create_task(_upd(s)))
+
+                await asyncio.to_thread(
+                    pipeline.dub, src, out, job.target, job.mode, str(Path(tmp) / "w"), on_stage=on_stage,
+                    voice_scope=(f"series:{job.series_id}" if job.series_id else ""),
+                )
+            if job.series_id:
+                await library.store_episode(bot, out, job)
+                rep = tts_bridge.read_report(Path(tmp) / "w") if job.mode != "raw" else ""
+                await bot.send_message(job.chat_id, f"✅ №{job.series_id} · {job.ep}-qism · {job.target} saqlandi"
+                                       + (f"\n\n{rep}" if rep else ""))
+            else:
+                dub_id = await library.store_dub(out, job)      # Mini App uchun ASL sifatda (faststart bilan)
+                app_url = cfg.webapp_url()
+                kb = None
+                if app_url:
+                    kb = InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            text=t(job.lang, "watch_app"),
+                            web_app=WebAppInfo(url=f"{app_url}?dub={dub_id}"),
+                        )
+                    ]])
+                # Siyosat: oddiy foydalanuvchi videoni FAQAT Mini App'da ko'radi; admin ikkala tomonda ham oladi.
+                to_chat = (not app_url) or cfg.is_admin(job.user_id) or cfg.get("video_delivery") == "both"
+                caption = t(job.lang, "done", lang=t(job.lang, "lang_" + job.target))
+                if to_chat:
+                    chat_file = await asyncio.to_thread(pipeline.shrink, out)
+                    await bot.send_video(job.chat_id, FSInputFile(chat_file), protect_content=True,
+                                         caption=caption, reply_markup=kb)
+                else:
+                    await bot.send_message(job.chat_id, caption, reply_markup=kb)
+                if cfg.is_admin(job.user_id):
+                    rep = tts_bridge.read_report(Path(tmp) / "w")
+                    if rep:
+                        await bot.send_message(job.chat_id, rep)
+                if status_msg:
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
+            ok = True
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+            logging.exception("job failed")
+            msg = t(job.lang, "fail")
+            if cfg.is_admin(job.user_id):
+                detail = f"{type(e).__name__}: {e}".strip(": ")
+                msg += f"\n\nℹ️ {detail[:300]}"
+            try:
+                await bot.send_message(job.chat_id, msg)
+            except Exception:
+                logging.exception("error notify failed")
+        finally:
+            jobs.tracker.finish(tkey, ok, err)
+            shutil.rmtree(tmp, ignore_errors=True)
+            queue.task_done()
+
+
+async def main():
+    api_url = cfg.get("bot_api_url")
+    session = (AiohttpSession(api=TelegramAPIServer.from_base(api_url), timeout=300) if api_url
+               else AiohttpSession(timeout=300))   # katta videoni backup kanalga yuborishda 60 s yetmaydi
+    bot = Bot(cfg.TOKEN, session=session)
+    runner.bot = bot
+    port = cfg.get_int("port", 8000)
+    server = uvicorn.Server(uvicorn.Config(api.app, host="0.0.0.0", port=port,
+                                           log_level="warning"))
+    server_task = asyncio.create_task(server.serve())
+    await asyncio.sleep(2)  # server ko'tarilsin (webhook/tunnel tekshiruvi uchun)
+    if server_task.done():
+        exc = server_task.exception()
+        logging.error("❌ Port %s band (ehtimol botning boshqa nusxasi ishlayapti). `bash run.sh` dan foydalaning.", port)
+        raise SystemExit(1) from exc
+    if cfg.webapp_url():
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(text="Dubzo", web_app=WebAppInfo(url=cfg.webapp_url())))
+        except Exception:
+            logging.exception("menu button")
+    else:
+        await tunnel.ensure_running(bot, port)
+    n_workers = jobs.worker_count(cfg.get("dub_workers"))
+    for i in range(n_workers):
+        asyncio.create_task(worker(bot, i))
+    logging.info("Ishchilar soni: %d (bir vaqtda %d video)", n_workers, n_workers)
+    asyncio.create_task(backup_db_loop(bot))
+    asyncio.create_task(_fix_library_startup())
+    await runner.autostart()
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+    try:
+        await stop_event.wait()
+    finally:
+        await tunnel.stop()
+        server.should_exit = True
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

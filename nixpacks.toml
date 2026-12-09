@@ -1,0 +1,6 @@
+# Railway (Nixpacks): ffmpeg kerak (audio/video)
+[phases.setup]
+nixPkgs = ["...", "ffmpeg"]
+
+[start]
+cmd = "python main.py"

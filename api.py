@@ -1,0 +1,807 @@
+"""Mini app API: Telegram orqali kirish, katalog, himoyalangan video, premium, referal, webhook."""
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import time
+from contextlib import suppress
+from pathlib import Path
+from urllib.parse import parse_qsl
+
+from aiogram.types import LabeledPrice, Update
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+import ads
+import jobs
+import cloud_dub
+import config as cfg
+import db
+import pipeline
+import runner
+import webvideo
+from i18n import t
+
+TOKEN = cfg.TOKEN
+SECRET = hashlib.sha256(("media:" + TOKEN).encode()).digest()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+_tasks: set = set()
+
+
+def auth(init_data: str) -> dict:
+    """Telegram Mini App initData imzosini tekshiradi."""
+    try:
+        parsed = dict(parse_qsl(init_data, keep_blank_values=True))
+        got = parsed.pop("hash")
+        check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+        key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, got) or time.time() - int(parsed["auth_date"]) > 86400:
+            raise ValueError
+        return json.loads(parsed["user"])
+    except Exception:
+        raise HTTPException(401, "auth")
+
+
+def sign(uid: int, eid: int, exp: int, kind: str = "ep") -> str:
+    p = f"{kind}.{uid}.{eid}.{exp}"
+    return p + "." + hmac.new(SECRET, p.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def verify(token: str, expected_kind: str = "ep"):
+    try:
+        parts = token.split(".")
+        if len(parts) == 4:
+            uid, eid, exp, sig = parts
+            kind, payload = "ep", f"{uid}.{eid}.{exp}"
+        else:
+            kind, uid, eid, exp, sig = parts
+            payload = f"{kind}.{uid}.{eid}.{exp}"
+        good = hmac.new(SECRET, payload.encode(), hashlib.sha256).hexdigest()[:32]
+        if kind != expected_kind or not hmac.compare_digest(good, sig) or int(exp) < time.time():
+            raise ValueError
+        return int(uid), int(eid)
+    except Exception:
+        raise HTTPException(403, "token")
+
+
+# ---------- Telegram webhook ----------
+@app.post("/tg/{secret}")
+async def tg_hook(secret: str, request: Request, x_telegram_bot_api_secret_token: str = Header("")):
+    want = runner.hook_secret()
+    if not (hmac.compare_digest(secret, want) and hmac.compare_digest(x_telegram_bot_api_secret_token, want)):
+        raise HTTPException(403)
+    update = Update.model_validate(await request.json(), context={"bot": runner.bot})
+    t = asyncio.create_task(runner.dp.feed_update(runner.bot, update))
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return {"ok": True}
+
+
+# ---------- Mini app ----------
+@app.get("/api/config")
+async def config():
+    return {"adsgram": cfg.get("adsgram_block_id") or "",
+            "plans": {k: {"days": d, "stars": s} for k, (d, s) in cfg.plans().items()}}
+
+
+@app.get("/api/me")
+async def me(x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    until = db.premium_until(u["id"])
+    return {"id": u["id"], "name": u.get("first_name", ""), "premium": until > time.time(),
+            "until": until, "admin": cfg.is_admin(u["id"])}
+
+
+@app.get("/api/ref")
+async def ref(x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    bot_me = await runner.bot.me()
+    return {"link": f"https://t.me/{bot_me.username}?start=ref_{u['id']}",
+            "count": db.ref_count(u["id"]), "days": cfg.get_int("ref_days", 1)}
+
+
+def _remove_file(path: str | None):
+    if path:
+        with suppress(OSError):
+            Path(path).unlink(missing_ok=True)
+
+
+def _poster_url(s) -> str:
+    p = s["poster"] if "poster" in s.keys() else ""
+    return f"/poster/{s['id']}?v={int(Path(p).stat().st_mtime)}" if p and Path(p).is_file() else ""
+
+
+@app.get("/api/categories")
+async def categories_list(x_init_data: str = Header("")):
+    auth(x_init_data)
+    return [{"id": c["id"], "uz": c["name_uz"], "ru": c["name_ru"]} for c in db.list_categories()]
+
+
+@app.get("/api/series")
+async def series_list(x_init_data: str = Header("")):
+    auth(x_init_data)
+    return [
+        {
+            "id": s["id"], "uz": s["title_uz"], "ru": s["title_ru"],
+            "genre": s["genre"], "category": s["category"] or "",
+            "desc_uz": s["desc_uz"], "desc_ru": s["desc_ru"],
+            "poster": _poster_url(s), "total": s["total_eps"], "cnt": s["cnt"],
+        }
+        for s in db.list_series()
+    ]
+
+
+@app.get("/api/series/{sid}")
+async def series_one(sid: int, x_init_data: str = Header("")):
+    auth(x_init_data)
+    s = db.get_series(sid)
+    if not s:
+        raise HTTPException(404)
+    eps: dict[int, list[str]] = {}
+    for e in db.episodes_of(sid):
+        eps.setdefault(e["ep"], []).append(e["lang"])
+    return {
+        "id": sid, "uz": s["title_uz"], "ru": s["title_ru"],
+        "genre": s["genre"], "category": s["category"] or "",
+        "desc_uz": s["desc_uz"], "desc_ru": s["desc_ru"],
+        "poster": _poster_url(s), "total": s["total_eps"],
+        "episodes": [{"ep": n, "langs": l} for n, l in sorted(eps.items())],
+    }
+
+
+@app.get("/poster/{sid}")
+async def series_poster(sid: int):
+    s = db.get_series(sid)
+    p = s["poster"] if s and "poster" in s.keys() else ""
+    if not p or not Path(p).is_file():
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "public, max-age=3600"})
+
+
+_BOT_WM: str = ""
+
+
+async def _bot_watermark() -> str:
+    global _BOT_WM
+    if _BOT_WM:
+        return _BOT_WM
+    if runner.bot:
+        try:
+            me = await runner.bot.me()
+            _BOT_WM = f"@{me.username}" if me.username else (me.first_name or "Dubzo")
+            return _BOT_WM
+        except Exception:
+            pass
+    return "Dubzo"
+
+
+_media_hits: dict[int, list[float]] = {}
+MEDIA_FULL_PER_HOUR = 300      # soatiga "boshidan" so'rovlar (har qism 2-4 ta: pleyer + oldindan yuklash + qayta ochish). Avval 40 edi — ketma-ket tomoshada video yuklanmay "0:00" bo'lib qolardi
+
+
+def _guard_media(request: Request, uid: int):
+    """Mini App'dan tashqari to'g'ridan-to'g'ri yuklab olishni qiyinlashtiradi (admin istisno)."""
+    if cfg.is_admin(uid):
+        return
+    dest = request.headers.get("sec-fetch-dest", "")
+    if dest and dest not in ("video", "audio", "empty"):      # manzil qatoriga qo'yib ochish/yuklash: "document"
+        raise HTTPException(403, "faqat Mini App")
+    rng = request.headers.get("range", "")
+    if rng in ("bytes=0-1", "bytes=0-0"):
+        return                       # iOS "probe" so'rovi (2 bayt) — hisoblanmaydi
+    if not rng or rng.startswith("bytes=0-"):
+        now = time.time()
+        hits = [x for x in _media_hits.get(uid, []) if now - x < 3600]
+        if len(hits) >= MEDIA_FULL_PER_HOUR:
+            raise HTTPException(429, "limit")
+        hits.append(now)
+        _media_hits[uid] = hits
+
+
+def _media_response(path: str) -> FileResponse:
+    return FileResponse(path, media_type="video/mp4", headers={
+        "Cache-Control": "private, max-age=3600", "Content-Disposition": "inline",
+        "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
+        "Referrer-Policy": "no-referrer"})
+
+
+def _ad_dir() -> Path:
+    return Path(cfg.get("storage_dir")) / "ads"
+
+
+def _effective_slots() -> list[dict]:
+    """Admin sozlagan slotlar; bo'sh bo'lsa eski xulq: umumiy Adsgram block_id bilan video oldidan reklama."""
+    slots, _ = ads.parse_slots(cfg.get("ad_slots"))
+    if not slots and cfg.get("adsgram_block_id"):
+        slots, _ = ads.parse_slots([{"id": "default_pre", "position": "pre", "network": "adsgram",
+                                      "block_id": cfg.get("adsgram_block_id")}])
+    return slots
+
+
+_ad_dur_cache: dict[str, float] = {}
+
+
+def _ad_file_duration(file: str) -> float:
+    if file not in _ad_dur_cache:
+        p = _ad_dir() / f"{file}.mp4"
+        try:
+            _ad_dur_cache[file] = webvideo.probe(str(p))["duration"] if p.exists() else 0.0
+        except Exception:
+            _ad_dur_cache[file] = 0.0
+    return _ad_dur_cache[file]
+
+
+_web_ready: dict[str, float] = {}          # yo'l -> tayyorlangan paytdagi mtime (qayta tekshirmaslik uchun)
+_web_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _ensure_ready(path: str) -> float:
+    """Berishdan OLDIN video brauzer uchun tayyorligini kafolatlaydi (moov boshida + brauzer kodeki).
+    Eski/boshqa yo'l bilan kelgan fayllar ham "0:00 / 0:00" bo'lib qolmasin. Davomiylikni qaytaradi (0 = noma'lum)."""
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return 0.0
+    if _web_ready.get(path) == mt:
+        return 0.0
+    lock = _web_locks.setdefault(path, asyncio.Lock())
+    async with lock:
+        try:
+            if _web_ready.get(path) == os.path.getmtime(path):
+                return 0.0
+            r = await asyncio.to_thread(webvideo.ensure_web_ready, path)
+            _web_ready[path] = os.path.getmtime(path)
+            return float(r["duration"])
+        except Exception:
+            logging.getLogger("api").warning("video tayyorlanmadi: %s", path, exc_info=True)
+            return 0.0
+
+
+async def _episode_duration(ep) -> float:
+    fixed = await _ensure_ready(ep["path"])
+    d = float(ep["duration"] or 0) if "duration" in ep.keys() else 0.0
+    if fixed > 0 and abs(fixed - d) > 0.5:
+        d = fixed
+        db.set_episode_duration(ep["id"], d)
+    if d > 0:
+        return d
+    try:
+        d = (await asyncio.to_thread(webvideo.probe, ep["path"]))["duration"]
+        db.set_episode_duration(ep["id"], d)
+    except Exception:
+        d = 0.0
+    return d
+
+
+def _sponsor_payload(uid: int, slot: dict) -> dict:
+    dur = _ad_file_duration(slot["file"]) or slot.get("duration", 0)
+    return {"id": slot["id"], "url": f"/s/{ads.make_media_token(SECRET, uid, slot['file'])}", "duration": dur,
+            "skip_after": slot["skip_after"], "link": slot.get("link", "")}
+
+
+async def _play_response(u: dict, eid: int, url: str, duration: float, extra_pass: str = "") -> dict:
+    premium, admin = db.is_premium(u["id"]), cfg.is_admin(u["id"])
+    plan = ads.plan_for(_effective_slots(), duration, premium, admin)
+    for item in plan["slots"]:
+        if item["network"] == "video":
+            item["sponsor"] = _sponsor_payload(u["id"], item)
+        fb = item.get("fallback_slot")
+        if fb and fb["network"] == "video":
+            fb["sponsor"] = _sponsor_payload(u["id"], fb)
+    return {"url": url, "duration": duration, "ads": bool(plan["slots"]), "plan": plan,
+            "watermark": await _bot_watermark()}
+
+
+@app.post("/api/play")
+async def play(body: dict, x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    ep = db.get_episode(int(body["series"]), int(body["ep"]), body.get("lang", "uz"))
+    if not ep:
+        raise HTTPException(404)
+    dur = await _episode_duration(ep)
+    premium, admin = db.is_premium(u["id"]), cfg.is_admin(u["id"])
+    gate = None if (premium or admin) else ads.gated_pre(_effective_slots())
+    if gate and not ads.check_pass(SECRET, str(body.get("pass") or ""), u["id"], ep["id"]):
+        # Server majburlaydi: reklama ko'rilmaguncha video manzili BERILMAYDI
+        return {"locked": True, "duration": dur, "sponsor": _sponsor_payload(u["id"], gate),
+                "ad_token": ads.make_ad_token(SECRET, u["id"], ep["id"], gate["id"])}
+    token = sign(u["id"], ep["id"], int(time.time()) + 7200)
+    r = await _play_response(u, ep["id"], f"/media/{token}", dur)
+    if gate:    # pre-roll allaqachon ko'rildi: mijoz uni qayta ko'rsatmasin
+        r["plan"]["slots"] = [x for x in r["plan"]["slots"] if x["id"] != gate["id"]]
+    return r
+
+
+@app.post("/api/ad_done")
+async def ad_done(body: dict, x_init_data: str = Header("")):
+    """Sponsor videosi ko'rilganini tasdiqlash: token berilganidan beri yetarli vaqt o'tgan bo'lishi kerak."""
+    u = auth(x_init_data)
+    token = str(body.get("ad_token") or "")
+    try:
+        eid = int(token.split(".")[2])
+        slot_id = token.split(".")[3]
+    except (IndexError, ValueError):
+        raise HTTPException(400, "token")
+    slot = next((s for s in _effective_slots() if s["id"] == slot_id), None)
+    if not slot or slot["network"] != "video":
+        raise HTTPException(404)
+    dur = _ad_file_duration(slot["file"]) or slot.get("duration", 0) or 5
+    need = slot["skip_after"] if slot["skip_after"] else max(2.0, dur - 1.5)
+    if not ads.redeem_ad_token(SECRET, token, u["id"], need):
+        raise HTTPException(425, "hali ko'rilmadi")
+    return {"pass": ads.make_pass(SECRET, u["id"], eid)}
+
+
+@app.get("/media/{token}")
+async def media(token: str, request: Request):
+    uid, eid = verify(token, "ep")
+    _guard_media(request, uid)
+    ep = db.episode_by_id(eid)
+    if not ep or not Path(ep["path"]).exists():
+        raise HTTPException(404)
+    return _media_response(ep["path"])
+
+
+@app.get("/s/{token}")
+async def sponsor_media(token: str, request: Request):
+    """Sponsor video: neytral manzil (reklama bloklovchi ro'yxatlariga tushmasligi uchun 'ad' so'zi yo'q)."""
+    file = ads.check_media_token(SECRET, token)
+    p = _ad_dir() / f"{file}.mp4" if file else None
+    if not p or not p.exists():
+        raise HTTPException(404)
+    return _media_response(str(p))
+
+
+@app.get("/api/dubs")
+async def dubs_list(x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    rows = db.list_dubs(u["id"])
+    return [
+        {"id": d["id"], "title": d["title"], "target": d["target"], "mode": d["mode"],
+         "duration": d["duration"], "created": d["created"]}
+        for d in rows if Path(d["path"]).exists()
+    ]
+
+
+@app.post("/api/play_dub")
+async def play_dub(body: dict, x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    d = db.get_dub(int(body["id"]))
+    if not d or not Path(d["path"]).exists():
+        raise HTTPException(404)
+    if d["user_id"] != u["id"] and not cfg.is_admin(u["id"]):
+        raise HTTPException(403)
+    fixed = await _ensure_ready(d["path"])
+    dur = float(d["duration"] or 0)
+    if fixed > 0 and abs(fixed - dur) > 0.5:
+        dur = fixed
+        db.set_dub_duration(d["id"], dur)
+    if dur <= 0:
+        try:
+            dur = (await asyncio.to_thread(webvideo.probe, d["path"]))["duration"]
+            db.set_dub_duration(d["id"], dur)
+        except Exception:
+            dur = 0.0
+    token = sign(u["id"], d["id"], int(time.time()) + 7200, kind="dub")
+    return await _play_response(u, d["id"], f"/media_dub/{token}", dur)
+
+
+@app.get("/media_dub/{token}")
+async def media_dub(token: str, request: Request):
+    uid, did = verify(token, "dub")
+    _guard_media(request, uid)
+    d = db.get_dub(did)
+    if not d or not Path(d["path"]).exists():
+        raise HTTPException(404)
+    return _media_response(d["path"])
+
+
+@app.post("/api/dubs/{did}/rename")
+async def dub_rename(did: int, body: dict, x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    d = db.get_dub(did)
+    if not d:
+        raise HTTPException(404)
+    if d["user_id"] != u["id"] and not cfg.is_admin(u["id"]):
+        raise HTTPException(403)
+    title = str(body.get("title") or "").strip()[:80]
+    if not title:
+        raise HTTPException(400, "empty title")
+    db.update_dub(did, title)
+    return {"ok": True, "title": title}
+
+
+@app.delete("/api/dubs/{did}")
+async def dub_delete(did: int, x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    d = db.get_dub(did)
+    if not d:
+        raise HTTPException(404)
+    if d["user_id"] != u["id"] and not cfg.is_admin(u["id"]):
+        raise HTTPException(403)
+    path = db.delete_dub(did)
+    _remove_file(path)
+    return {"ok": True}
+
+
+@app.post("/api/invoice")
+async def invoice(body: dict, x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    days, stars = cfg.plans().get(body.get("plan"), (None, None))
+    if not days:
+        raise HTTPException(400)
+    link = await runner.bot.create_invoice_link(
+        title="Dubzo Premium", description=f"{days} kun / дней — reklamasiz / без рекламы",
+        payload=f"premium:{days}:{u['id']}", currency="XTR",
+        prices=[LabeledPrice(label="Premium", amount=stars)])
+    return {"link": link}
+
+
+def admin_auth(init_data: str) -> dict:
+    u = auth(init_data)
+    if not cfg.is_admin(u["id"]):
+        raise HTTPException(403, "admin")
+    return u
+
+
+@app.get("/api/admin/overview")
+async def admin_overview(x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    settings = {k: cfg.mask_value(k, cfg.get(k)) if k in cfg.SECRETS else (cfg.get(k) or "")
+                for k in sorted(cfg.EDITABLE)}
+    series_rows = []
+    for s in db.list_series():
+        eps = [{"id": e["id"], "ep": e["ep"], "lang": e["lang"]} for e in db.episodes_of(s["id"])]
+        series_rows.append({
+            "id": s["id"], "uz": s["title_uz"], "ru": s["title_ru"],
+            "genre": s["genre"] or "", "category": s["category"] or "",
+            "desc_uz": s["desc_uz"] or "", "desc_ru": s["desc_ru"] or "",
+            "poster": _poster_url(s), "cnt": s["cnt"], "total": s["total_eps"],
+            "episodes": eps,
+        })
+    return {
+        "stats": {**db.stats(), "queue": runner.queue.qsize()},
+        "backend": pipeline.select_backend(),
+        "ready": pipeline.is_ready(),
+        "settings": settings,
+        "hook": await runner.hook_info(),
+        "dub_langs": cfg.dub_langs(),
+        "categories": [{"id": c["id"], "uz": c["name_uz"], "ru": c["name_ru"]} for c in db.list_categories()],
+        "requests": [{"id": r["id"], "user_id": r["user_id"], "title": r["title"]} for r in db.open_requests()],
+        "series": series_rows,
+    }
+
+
+@app.post("/api/admin/setting")
+async def admin_setting(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    k = str(body.get("key") or "").strip().lower()
+    v = str(body.get("value") or "").strip()
+    if k not in cfg.EDITABLE:
+        raise HTTPException(400, "invalid key")
+    if k == "dub_backend" and v.lower() not in ("auto", "cloud", "local"):
+        raise HTTPException(400, "invalid dub_backend")
+    if k in cfg.SECRETS:
+        v = v.strip("'\"")
+        if not v or "…" in v or v == "***":
+            raise HTTPException(400, "invalid secret")
+    cfg.put(k, v)
+    resp = {"ok": True, "key": k, "value": cfg.mask_value(k, v)}
+    if k == "elevenlabs_api_key":
+        resp["elevenlabs"] = await cloud_dub.check_elevenlabs_key(v)
+    return resp
+
+
+@app.post("/api/admin/request_done")
+async def admin_request_done(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    r = db.close_request(int(body["id"]))
+    if not r:
+        raise HTTPException(404)
+    if runner.bot:
+        try:
+            lang = db.get_lang(r["user_id"]) or "uz"
+            await runner.bot.send_message(r["user_id"], t(lang, "req_done", title=r["title"]))
+        except Exception:
+            pass
+    return {"ok": True}
+
+
+@app.post("/api/admin/grant")
+async def admin_grant(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    uid, days = int(body["user_id"]), int(body["days"])
+    if days > 0:
+        until = db.add_premium(uid, days)
+    else:
+        db.revoke_premium(uid)
+        until = 0
+    return {"ok": True, "until": until}
+
+
+@app.post("/api/admin/series")
+async def admin_series(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    sid = db.create_series(
+        str(body["title_uz"]).strip(),
+        str(body.get("title_ru") or body["title_uz"]).strip(),
+        str(body.get("genre") or "").strip(),
+        int(body.get("total_eps") or 0),
+        category=str(body.get("category") or "").strip(),
+        desc_uz=str(body.get("desc_uz") or "").strip(),
+        desc_ru=str(body.get("desc_ru") or "").strip(),
+    )
+    return {"ok": True, "id": sid}
+
+
+@app.post("/api/admin/series/{sid}/update")
+async def admin_series_update(sid: int, body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    if not db.get_series(sid):
+        raise HTTPException(404)
+    db.update_series(
+        sid,
+        title_uz=str(body["title_uz"]).strip() if "title_uz" in body else None,
+        title_ru=str(body["title_ru"]).strip() if "title_ru" in body else None,
+        genre=str(body["genre"]).strip() if "genre" in body else None,
+        category=str(body["category"]).strip() if "category" in body else None,
+        desc_uz=str(body["desc_uz"]).strip() if "desc_uz" in body else None,
+        desc_ru=str(body["desc_ru"]).strip() if "desc_ru" in body else None,
+        total_eps=int(body["total_eps"]) if "total_eps" in body and str(body["total_eps"]).strip().isdigit() else None,
+    )
+    return {"ok": True}
+
+
+@app.delete("/api/admin/series/{sid}")
+async def admin_series_delete(sid: int, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    paths = db.delete_series(sid)
+    if not paths and not db.get_series(sid):
+        # bo'sh serial o'chirilgan bo'lsa ham ok qaytaramiz
+        pass
+    for p in paths:
+        _remove_file(p)
+    return {"ok": True}
+
+
+@app.post("/api/admin/poster/{sid}")
+async def admin_poster_upload(sid: int, body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    s = db.get_series(sid)
+    if not s:
+        raise HTTPException(404)
+    raw = str(body.get("data") or "")
+    ext = "jpg"
+    if raw.startswith("data:image/"):
+        head, _, raw = raw.partition(",")
+        mime_ext = head.split(";")[0].split("/")[-1].lower()
+        if mime_ext in ("jpeg", "jpg", "png", "webp"):
+            ext = "jpg" if mime_ext == "jpeg" else mime_ext
+    try:
+        img_bytes = base64.b64decode(raw, validate=True)
+    except Exception:
+        raise HTTPException(400, "invalid image")
+    if not img_bytes or len(img_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(400, "image size")
+    dest = Path(cfg.get("storage_dir")) / "posters" / f"s{sid}.{ext}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if s["poster"] and s["poster"] != str(dest):
+        _remove_file(s["poster"])
+    dest.write_bytes(img_bytes)
+    db.update_series(sid, poster=str(dest))
+    return {"ok": True, "poster": f"/poster/{sid}?v={int(time.time())}"}
+
+
+@app.delete("/api/admin/poster/{sid}")
+async def admin_poster_delete(sid: int, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    s = db.get_series(sid)
+    if not s:
+        raise HTTPException(404)
+    _remove_file(s["poster"])
+    db.update_series(sid, poster="")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/episode/{eid}")
+async def admin_episode_delete(eid: int, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    path = db.delete_episode(eid)
+    if path is None:
+        raise HTTPException(404)
+    _remove_file(path)
+    return {"ok": True}
+
+
+# ---------- Admin: bot rejimi (webhook / polling) ----------
+@app.post("/api/admin/mode")
+async def admin_mode(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    try:
+        msg = await runner.apply_mode(str(body.get("mode") or ""), str(body.get("url") or ""))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"{type(e).__name__}: {e}")
+    return {"ok": True, "message": msg, "hook": await runner.hook_info()}
+
+
+# ---------- Admin: serialga katta video yuklash (bo'laklab, Telegram 20 MB chegarasiz) ----------
+
+
+_UP_ID = re.compile(r"^[A-Za-z0-9_-]{8,48}$")
+MAX_CHUNK = 16 * 1024 * 1024
+
+
+def _part_path(uid: int, up_id: str) -> Path:
+    if not _UP_ID.match(up_id or ""):
+        raise HTTPException(400, "upload id")
+    return Path(cfg.get("storage_dir")) / "uploads" / f"{uid}_{up_id}.part"
+
+
+def _cleanup_old_parts():
+    d = Path(cfg.get("storage_dir")) / "uploads"
+    if not d.is_dir():
+        return
+    for f in d.glob("*.part"):
+        with suppress(OSError):
+            if time.time() - f.stat().st_mtime > 86400:
+                f.unlink()
+
+
+@app.post("/api/admin/upload/chunk")
+async def admin_upload_chunk(request: Request, up: str, off: int, total: int, x_init_data: str = Header("")):
+    """Bitta bo'lak (binary body). off hozirgi hajmga teng bo'lishi shart; aks holda server haqiqiy hajmni qaytaradi."""
+    u = admin_auth(x_init_data)
+    max_mb = cfg.get_int("max_upload_mb", 3000)
+    if total <= 0 or total > max_mb * 1024 * 1024:
+        raise HTTPException(413, f"max {max_mb} MB")
+    part = _part_path(u["id"], up)
+    part.parent.mkdir(parents=True, exist_ok=True)
+    if off == 0:
+        await asyncio.to_thread(_cleanup_old_parts)
+        part.write_bytes(b"")
+    have = part.stat().st_size if part.exists() else 0
+    if off != have:
+        raise HTTPException(409, str(have))
+    got = 0
+    with open(part, "ab") as f:
+        async for chunk in request.stream():
+            got += len(chunk)
+            if got > MAX_CHUNK or have + got > total:
+                raise HTTPException(413, "chunk too large")
+            f.write(chunk)
+    return {"ok": True, "size": have + got}
+
+
+@app.get("/api/admin/upload/status")
+async def admin_upload_status(up: str, x_init_data: str = Header("")):
+    u = admin_auth(x_init_data)
+    part = _part_path(u["id"], up)
+    return {"size": part.stat().st_size if part.exists() else 0}
+
+
+@app.post("/api/admin/upload/finish")
+async def admin_upload_finish(body: dict, x_init_data: str = Header("")):
+    u = admin_auth(x_init_data)
+    part = _part_path(u["id"], str(body.get("up") or ""))
+    if str(body.get("kind") or "") == "ad":      # sponsor (reklama) videosi: katalogga emas, storage/ads ga
+        fid = str(body.get("file") or "")
+        total = int(body.get("total") or 0)
+        if not ads._ID.match(fid) or not part.exists() or part.stat().st_size != total or total <= 0:
+            raise HTTPException(409, "fayl to'liq emas yoki id noto'g'ri")
+        _ad_dir().mkdir(parents=True, exist_ok=True)
+        dst = _ad_dir() / f"{fid}.mp4"
+        await asyncio.to_thread(part.replace, dst)
+        try:
+            info = await asyncio.to_thread(webvideo.ensure_web_ready, str(dst))
+        except Exception:
+            dst.unlink(missing_ok=True)
+            raise HTTPException(422, "video o'qilmadi")
+        _ad_dur_cache.pop(fid, None)
+        return {"ok": True, "file": fid, "duration": info["duration"]}
+    sid, ep = int(body.get("series") or 0), int(body.get("ep") or 0)
+    lang = str(body.get("lang") or "uz")
+    kind = str(body.get("kind") or "dub")
+    total = int(body.get("total") or 0)
+    if not db.get_series(sid):
+        raise HTTPException(404, "serial topilmadi")
+    if ep < 1 or lang not in ("uz", "ru") or kind not in ("raw", "dub", "dubonly"):
+        raise HTTPException(400, "parametrlar")
+    if not part.exists() or part.stat().st_size != total or total <= 0:
+        raise HTTPException(409, "fayl to'liq emas")
+    if kind != "raw" and not pipeline.is_ready():
+        raise HTTPException(400, "Dublyaj tayyor emas (GROQ_API_KEY)")
+    mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
+    final = part.with_suffix(".mp4")
+    await asyncio.to_thread(part.replace, final)
+    await runner.queue.put(runner.Job(u["id"], u["id"], "uz", "", lang, mode, sid, ep, local_path=str(final)))
+    return {"ok": True, "queued": runner.queue.qsize()}
+
+
+@app.get("/api/banners")
+async def banners(pos: str = "banner", x_init_data: str = Header("")):
+    """Mini App bannerlari: banner (bosh sahifa tepasi), list (katalog orasida), detail (serial sahifasi).
+    Premium/admin uchun bo'sh."""
+    u = auth(x_init_data)
+    if pos not in ads.BANNER_POSITIONS:
+        pos = "banner"
+    plan = ads.plan_for(_effective_slots(), 0, db.is_premium(u["id"]), cfg.is_admin(u["id"]))
+    return [b for b in plan["banner"] if b["position"] == pos and b["network"] in ("image", "html")]
+
+
+@app.get("/api/admin/queue")
+async def admin_queue(x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    snap = jobs.tracker.snapshot(runner.queue.qsize())
+    snap["workers"] = jobs.worker_count(cfg.get("dub_workers"))
+    return snap
+
+
+@app.get("/api/admin/ads")
+async def admin_ads_get(x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    files = []
+    if _ad_dir().is_dir():
+        for f in sorted(_ad_dir().glob("*.mp4")):
+            files.append({"file": f.stem, "duration": round(_ad_file_duration(f.stem), 1), "mb": round(f.stat().st_size / 1048576, 1)})
+    return {"raw": cfg.get("ad_slots") or "[]", "files": files, "positions": list(ads.POSITIONS), "networks": list(ads.NETWORKS)}
+
+
+@app.post("/api/admin/ads")
+async def admin_ads_set(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    slots, errors = ads.parse_slots(str(body.get("raw") or "[]"))
+    for sl in slots:
+        if sl["network"] == "video" and not (_ad_dir() / f"{sl['file']}.mp4").exists():
+            errors.append(f"{sl['id']}: '{sl['file']}' reklama fayli yuklanmagan")
+    if errors and not body.get("force"):
+        return {"ok": False, "errors": errors}
+    db.set_setting("ad_slots", json.dumps(slots, ensure_ascii=False))
+    return {"ok": True, "saved": len(slots), "errors": errors}
+
+
+@app.delete("/api/admin/ads/file/{fid}")
+async def admin_ads_file_delete(fid: str, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    if not ads._ID.match(fid):
+        raise HTTPException(400)
+    (_ad_dir() / f"{fid}.mp4").unlink(missing_ok=True)
+    _ad_dur_cache.pop(fid, None)
+    return {"ok": True}
+
+
+@app.post("/api/admin/category")
+async def admin_category_add(body: dict, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    uz = str(body.get("name_uz") or "").strip()[:40]
+    ru = str(body.get("name_ru") or uz).strip()[:40]
+    if not uz:
+        raise HTTPException(400, "empty category")
+    cid = db.add_category(uz, ru)
+    return {"ok": True, "id": cid}
+
+
+@app.delete("/api/admin/category/{cid}")
+async def admin_category_del(cid: int, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    db.delete_category(cid)
+    return {"ok": True}
+
+
+@app.post("/api/admin/backup")
+async def admin_backup_now(x_init_data: str = Header("")):
+    u = admin_auth(x_init_data)
+    ok, msg = await runner.send_db_backup(runner.bot, extra_chat_id=u["id"])
+    if not ok:
+        raise HTTPException(500, msg)
+    return {"ok": True}
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "miniapp", html=True), name="static")

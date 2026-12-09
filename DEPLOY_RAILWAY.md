@@ -1,0 +1,41 @@
+# Railway'ga joylash (Dubzo + Multi-Provider TTS)
+
+> Bu ko'rsatma yozilgan, lekin Railway'da men tomondan SINAB KO'RILMAGAN (bu muhitda Railway/internet yo'q). Birinchi deployda log'ni kuzating.
+
+## 1. Tayyorgarlik
+1. Kodni GitHub repoga yuklang. `.env` ni YUKLAMANG (`.gitignore` ga qo'shing).
+2. Railway → **New Project → Deploy from GitHub repo**. `nixpacks.toml` ffmpeg'ni o'rnatadi va `python main.py` ni ishga tushiradi.
+3. **Volume** qo'shing (Settings → Volumes), mount yo'li `/data`. Railway diski aks holda har deployda tozalanadi (baza, personaj ovozlari, kesh yo'qoladi).
+
+## 2. Variables (Railway → Variables)
+Majburiy: `BOT_TOKEN`, `ADMIN_IDS`, dublyaj uchun `GROQ_API_KEY`.
+
+Doimiy saqlash:
+```
+DB_PATH=/data/dubzo.db
+STORAGE_DIR=/data/storage
+TTS_CACHE_DIR=/data/tts_cache
+HF_HOME=/data/hf            # Gapiring modellari (faqat mahalliy Gapiring ishlatsangiz)
+```
+TTS (`.env.example` ning oxirgi bo'limiga qarang): `VOICELAB_API_KEY`, `GAPI_API_TOKEN`, `ELEVENLABS_API_KEY_1..5` + har akkaunt ovoz ID lari, ixtiyoriy `GAPIRING_*`.
+Kalitlarni FAQAT shu yerda saqlang; Telegram orqali yubormang. (Eski `/set elevenlabs_api_key` buyrug'i bilan oldin yuborgan kalitlaringiz bo'lsa — chatdagi xabarni o'chiring va kalitni ElevenLabs'da yangilang.)
+
+Bulut Gapi uchun qo'shimcha o'rnatish kerak emas. Faqat mahalliy Gapiring zaxirasi kerak bo'lsa: build'da `pip install -r requirements.txt -r requirements-gapiring.txt` (Settings → Build → Custom build command). Birinchi so'rovda model yuklanadi (edge ≈117 MB) — kichik rejada RAM/CPU yetishini tekshiring.
+
+## 3. Domen va rejim
+Settings → Networking → **Generate Domain**. `RAILWAY_PUBLIC_DOMAIN` avtomatik topiladi (webhook rejimi). `PORT` ni Railway beradi.
+
+## 4. Tekshirish (deploydan keyin)
+1. Telegram'da `/tts` → provayderlar holati; **🩺 API tekshirish** tugmasi.
+2. **🔊 Sinov** yoki `/ttstest voicelab female` — kichik audio keladi (bir necha o'nlab belgi sarflanadi).
+3. Mahalliy kompyuterda (kalitlar `.env` da): `python scripts/tts_check.py --voices --synth`.
+4. Loglarda `tts ok provider=... chars=...` va `breaker OCHILDI ...` qatorlarini qidiring. Kalitlar loglarga yozilmaydi (avtomatik yashiriladi).
+
+## 5. Muammolar
+| Belgi | Sabab / yechim |
+|---|---|
+| `/tts` da "sozlanmagan" | Variable nomi xato yoki redeploy qilinmagan |
+| ElevenLabs "ovoz ID kiritilmagan" | `ELEVENLABS_ACCOUNT_n_VOICES_*` to'ldiring (akkauntdagi My Voices ID lari; `scripts/tts_check.py --voices` ro'yxatni beradi) |
+| VoiceLab 401/403 | Kalit noto'g'ri; **API tekshirish** muvaffaqiyatli bo'lsa provayder qayta yoqiladi |
+| VoiceLab 402 / Gapi `insufficient_balance` | Balans tugagan: bot avtomatik keyingi provayderga o'tadi (Gapi beta balansi Toshkent yarim tunida to'ldiriladi) |
+| Hamma TTS ishlamadi | Bot eski TTS yo'liga (Edge) qaytadi; `TTS_ENGINE=legacy` bilan butunlay eski rejim |

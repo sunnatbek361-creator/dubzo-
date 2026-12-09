@@ -1,0 +1,37 @@
+# O'zgarishlar (v5)
+- **Orqa fon ovozi**: eski filtr mono manbada fonni ~12 dB pasaytirib yuborardi (EQ + kuchli sidechain + amix 2 marta kamaytirishi).
+  Endi `BG_LEVEL` (standart 0.6) va yumshoq ducking; `amix normalize=0`. Mono sinov signalida o'lchandi (tests/test_v5.py).
+- **Gemini bilan ovoz toifasi (taxminiy)**: har personajning 3 ta eng uzun bo'lagi audio sifatida Gemini'ga yuboriladi
+  (GEMINI_API_KEY_1). Akustika noaniq bo'lsa Gemini hukmi olinadi; aniq akustika (F0 chegaradan >=18% uzoq) saqlanadi.
+  `GEMINI_GENDER=0` bilan o'chadi. Xatoda mavjud natija o'zgarmaydi.
+- **Seriyaga qo'shish**: Admin panel boshida «⚡ Tayyor videoni serialga qo'shish» (qayta dublyaj YO'Q, qism raqami avtomatik,
+  bir nechta fayl). Oddiy yuklashda ham standart tur endi «raw».
+- **Telegramdan yuklab olish**: TimeoutError tuzatildi (15 daqiqa, 3 urinish); Bot sessiyasi timeouti 300 s.
+- **VoiceLab**: so'rov endi hujjatdagidek multipart/form-data; tarmoq xatolarida sabab matni ko'rinadi (DNS/SSL/ulanish).
+- Har bir xizmat uchun 10 tagacha akkaunt kaliti.
+- `.env` zipdan chiqarildi (ichida haqiqiy kalitlar bor edi!).
+
+## v5.1 — qo'shimchalar (2026-12-08 kechqurun)
+
+- **`.env` avto-yaratilmaydi.** `run.sh` endi `.env.example` ni nusxalamaydi. BOT_TOKEN env/`.env` da bo'lmasa, ishga tushirishda so'raydi (faqat shu jarayon uchun, faylga yozilmaydi).
+- **Chatdan sozlama:** `/importkeys` (yoki `/importenv`) ostiga `.env` qatorlarini qo'ying — kalitlar (`GAPI_API_TOKEN_1=...`) va oddiy sozlamalar (`WEBAPP_URL`, `PUBLIC_URL`, `BG_LEVEL`, `BG_METHOD`, `GEMINI_GENDER`, `GEMINI_MODELS`, `TRANSLATOR_ORDER`, `TTS_PRIORITY`, `TTS_MODE` ...). Qiymatlar tekshiriladi, xabar o'chiriladi. `BOT_TOKEN`, `ADMIN_IDS`, `MODE` chatdan qabul qilinmaydi.
+- **Mini App URL avto-ulanish:** `normalize_url` (sxemasiz → https, http → https); Railway (`RAILWAY_PUBLIC_DOMAIN`/`RAILWAY_STATIC_URL`), Render, Fly, Koyeb, HF Space manzillari avtomatik; hech narsa bo'lmasa avto-tunnel. `/set webapp_url|public_url`, admin tahriri va `/importkeys` menyu tugmasini darhol yangilaydi.
+- **Tarjima "Pro":** modellar zanjiri Pro → Flash (bir kalitda, kvota tugasa keyingi modelga), butun epizod bo'yicha "hikoya xulosasi" (personajlar, sen/siz, atamalar) har bo'lakka beriladi, muharrir (2-kalit) o'sha xulosa bilan tekshiradi. Xulosa ishlamasa tarjima to'xtamaydi.
+- **Jins aniqlash:** akustika (F0) + Gemini audio (har personajdan 4 ta kesma) birlashtiriladi; aniq akustika saqlanadi, noaniq oraliqda Gemini hal qiladi.
+- **Yagona sozlama tekshiruvi:** `config.clean_setting` — `/set`, admin tahriri va chatdan import bir xil qoidalar.
+- Testlar: `tests/test_v6.py`.
+
+**Sinalmagan:** haqiqiy Gemini/VoiceLab/Gapi/ElevenLabs chaqiruvlari, Telegram Mini App ichidagi ko'rinish, Railway deploy, to'liq `dub()` oqimi (faqat soxta transport bilan sinalgan).
+
+## v5.2 — 2026-12-09
+
+- **Dublyaj bo'limi endi faqat admin uchun** (`/set dub_access admin|all`, standart `admin`). Oddiy foydalanuvchida menyudan dublyaj tugmasi yashiriladi, video yuborsa "bo'lim yopiq" deydi.
+- **Botda serialga qo'shish (admin):** botga video yuboring → «➕ Serialga qo'shish» → serial → qism raqami (➖/➕, avtomatik keyingisi) → Tayyor video / Dublyaj + fon / Faqat dublyaj. GROQ kaliti bo'lmasa ham tayyor videoni qo'shish mumkin; adminga davomiylik chegarasi yo'q.
+- **Pleyer qayta yozildi:** o'z boshqaruvi (play/pauza, surish chizig'i, vaqt) — vaqt har doim serverdagi davomiylikdan ham olinadi ("00:00 / 00:00" bo'lmaydi); **ReelShort kabi avto-keyingi qism** (3 soniya hisoblagich, «Hozir»/«Bekor»), tepaga surish = keyingi, pastga = oldingi qism; keyingi qism 60% da oldindan yuklanadi.
+- **00:00 / sekinlik sabablari tuzatildi:** (1) har bir video berilishidan OLDIN moov/kodek tekshiriladi va kerak bo'lsa joyida tuzatiladi (eski fayllar ham); (2) ketma-ket tomoshada soatiga 40 ta "boshidan so'rov" limiti videoni to'sib qo'yishi mumkin edi — 300 ga ko'tarildi, iOS 2-baytlik so'rovi sanalmaydi; (3) `no-store` o'rniga `max-age=3600`.
+- **Reklama joylari:** yangi `list` (katalog orasida, 4- va 10-kartadan keyin) va `detail` (serial sahifasi) banner pozitsiyalari; Admin → Reklama JSON'ida misollar bor.
+- **VoiceLab tekshiruvi** endi haqiqiy (5 belgilik «Salom»): bosqichlar alohida aytiladi — ulanish (DNS/proxy), kalit (401/403), balans (402), xizmat (503), audio yuklab olish. «Aloqa yo'q» sababi aniq ko'rinadi.
+- **Jins aniqlash (kuchaytirildi):** Gemini AUDIO endi HAR BIR bo'lakni alohida tinglaydi (100 tagacha, arzon Flash modellar birinchi) + F0 akustikasi + tarjimon matni → personaj bo'yicha ballar. Bitta personaj ichida ikkala jins eshitilsa — alohida personajga ajratiladi. Tekshiruv `limit_speakers` dan OLDIN. Sozlama: `GEMINI_GENDER=0` o'chiradi, `GEMINI_VOICE_MODELS` modellarni almashtiradi.
+- Testlar: 211 ta (`tests/test_v6.py` yangilari: fuzziya, bo'lak tasnifi, VoiceLab bosqichlari, kirish/banner, haqiqiy ffmpeg bilan moov-oxirida → tuzatish).
+
+**Sinalmagan (haqiqiy muhitsiz):** Gemini audio/VoiceLab/Gapi/ElevenLabs jonli javoblari, pleyerning Telegram WebView'dagi (iOS/Android) ishlashi, avto-keyingi qism va surish, botdagi tugmalar oqimi (aiogram bu muhitda o'rnatilmagan — faqat sintaksis/nomlar tekshirilgan).

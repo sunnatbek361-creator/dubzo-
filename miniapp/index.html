@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Dubzo</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://sad.adsgram.ai/js/sad.min.js" async></script>
+<style>
+:root{--bg:#0b0d12;--card:#161a23;--line:#262c3a;--tx:#eef0f5;--mut:#8a93a6;--gold:#e6c783;--red:#d9534f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding-bottom:74px;user-select:none;-webkit-touch-callout:none}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid #151923}
+h1{margin:0;font-size:22px} .gold{color:var(--gold)}
+select,button,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+input,textarea,select{width:100%;margin:4px 0 8px}
+header select{width:auto;margin:0}
+.row{display:flex;gap:8px} .row>*{flex:1}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px} .kpi b{font-size:20px;display:block}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;padding:0 16px}
+.s{position:relative;overflow:hidden;background:linear-gradient(160deg,#1c2232,#12151d);border:1px solid var(--line);border-radius:16px;padding:14px;min-height:150px;display:flex;flex-direction:column;justify-content:flex-end;background-size:cover;background-position:center}
+.s.has-img::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0b0d1222 15%,#0b0d12e8 92%)}
+.s>*{position:relative;z-index:1}
+.s b{font-size:15px}.s small{color:var(--mut)}
+.s-acts{position:absolute;top:8px;right:8px;display:flex;gap:4px;z-index:2}
+.s-acts button{padding:4px 7px;font-size:12px;border-radius:8px;background:#0b0d12cc}
+.badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:8px;background:#e6c78322;color:var(--gold);margin-bottom:4px;align-self:flex-start}
+.pad{padding:0 16px}.mut{color:var(--mut)}
+.cats{display:flex;gap:8px;overflow-x:auto;padding:10px 16px 4px;scrollbar-width:none}
+.cats::-webkit-scrollbar{display:none}
+.cats button{white-space:nowrap;padding:6px 12px;font-size:14px}
+.cats button.on,.chips button.on{background:var(--gold);color:#17120a;border-color:var(--gold);font-weight:600}
+.eps{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:14px 0}
+.eps button{padding:14px 0}.eps button[disabled]{opacity:.35}
+.gb{background:var(--gold);color:#17120a;border:0;font-weight:600;width:100%;padding:12px;border-radius:14px;margin:6px 0}
+.db{background:#3a1d20;color:#ff9a98;border:1px solid #662d32;font-weight:600;padding:8px 12px;border-radius:12px}
+.poster-lg{width:100%;max-height:240px;object-fit:cover;border-radius:16px;margin:10px 0;border:1px solid var(--line)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#10131a;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:10}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:14px;color:var(--mut)} nav button.on{color:var(--gold)}
+#pl{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
+#pl #stage{flex:1;position:relative;min-height:0;background:#000;touch-action:pan-x}
+#pl video{position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain}
+#bigp{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:64px;color:#fff;opacity:.8;pointer-events:none;z-index:3}
+#stage.paused #bigp{display:block}
+#endc{display:none;position:absolute;inset:0;background:rgba(0,0,0,.82);z-index:6;align-items:center;justify-content:center;text-align:center;padding:20px}
+#endc.on{display:flex}#endc b{display:block;font-size:18px;margin-bottom:6px}#endc button{margin:8px 6px 0;padding:11px 18px;border:0;border-radius:12px;font-weight:600;background:var(--gold);color:#17120a}
+#endc button.g{background:#2a2a2a;color:#fff}
+#ctl{display:flex;gap:10px;align-items:center;padding:8px 12px 0}#ctl button{width:44px;height:36px;border:0;border-radius:10px;background:#222;color:#fff;font-size:16px}
+#ctl input[type=range]{flex:1;accent-color:var(--gold)}#ctl #tc{padding:0;white-space:nowrap}
+.bx{border-radius:14px;overflow:hidden;margin:8px 0;background:var(--card)}.bx img{width:100%;display:block}.bx iframe{width:100%;height:110px;border:0}.bx.wide{grid-column:1/-1}
+#wm{position:absolute;color:#fff;opacity:.22;font-size:13px;pointer-events:none;z-index:25;transition:all 1s}
+#pl .bar{display:flex;gap:8px;padding:10px;align-items:center}.bar button{flex:1}
+#tc{font-variant-numeric:tabular-nums;font-size:13px;color:var(--gold);text-align:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:10px 0}
+.price{font-size:26px;font-weight:700}
+.ep-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;margin:3px;border-radius:10px;background:#10131a;border:1px solid var(--line);font-size:13px}
+.ep-chip button{padding:2px 6px;font-size:11px;border-radius:6px}
+
+/* sponsor/overlay (neytral nomlar) */
+#sp{position:fixed;inset:0;background:#000;z-index:60;display:none;flex-direction:column}
+#sp .sx-box{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#sp .sx-box iframe,#sp .sx-box img{width:100%;height:100%;border:0;object-fit:contain;background:#000}
+#sp .sx-bar{display:flex;gap:8px;align-items:center;padding:10px;color:var(--mut);font-size:13px}
+#sp .sx-bar span{flex:1}#sp .sx-bar button{padding:10px 16px;border-radius:12px;border:0;background:var(--gold);color:#17120a;font-weight:600}
+#bn{padding:0 14px}#bn .bx{border-radius:14px;overflow:hidden;margin:8px 0;background:var(--card)}
+#bn .bx img{width:100%;display:block}#bn .bx iframe{width:100%;height:110px;border:0}
+/* yuklab olish/belgilash/nusxalashni qiyinlashtirish (to'liq himoya emas) */
+#pl,#sp{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#pl video,#sp video,#sp img{-webkit-user-drag:none;user-select:none}
+video::-internal-media-controls-download-button{display:none}video::-webkit-media-controls-enclosure{overflow:hidden}
+.qm{font-size:12px;line-height:1.5}.qm .ok{color:#6fcf97}.qm .bad{color:#eb5757}
+#adj{width:100%;font-family:ui-monospace,monospace;font-size:12px}
+</style>
+</head>
+<body oncontextmenu="return false">
+<header><h1>Dub<span class="gold">zo</span></h1>
+  <select id="ui"><option value="uz">O'zbekcha</option><option value="ru">Русский</option></select></header>
+<main id="v"></main>
+<nav><button id="n1" class="on" onclick="home()"></button><button id="n2" onclick="premium()"></button><button id="n3" style="display:none" onclick="admin()">🛠 Admin</button></nav>
+<div id="sp"><div class="sx-box" id="sx_body"></div><div class="sx-bar"><span id="sx_t"></span><button id="sx_skip" style="display:none"></button></div></div>
+<div id="pl"><div id="wm"></div>
+  <div id="stage"><video id="vid" playsinline webkit-playsinline preload="auto" controlsList="nodownload noremoteplayback" disablepictureinpicture disableremoteplayback></video>
+    <div id="bigp">▶</div>
+    <div id="endc"><div><b id="endt"></b><button id="endgo"></button><button id="endno" class="g"></button></div></div>
+  </div>
+  <video id="nv" preload="auto" muted playsinline style="display:none"></video>
+  <div id="ctl"><button id="pp" aria-label="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="tc">0:00 / 0:00</span></div>
+  <div class="bar">
+    <button onclick="seekBy(-10)">⏪ 10s</button>
+    <button onclick="seekBy(10)">10s ⏩</button>
+    <button onclick="closePl()" id="bclose"></button>
+    <button onclick="nextEp()" id="bnext"></button>
+  </div>
+</div>
+<script src="sched.js"></script>
+<script>
+const tg=Telegram.WebApp;tg.ready();tg.expand();try{tg.disableVerticalSwipes()}catch(e){}
+const D={uz:{home:"Asosiy",prem:"Premium",eps:"Qismlar",audio:"Ovoz tili",close:"Yopish",next:"Keyingi →",nextin:"Keyingi qism {n} — {s} soniyadan keyin",nownext:"▶ Hozir",stay:"Bekor",theend:"Hozircha keyingi qism yo'q",
+ free:"Bepul, reklama bilan",noads:"Reklamasiz tomosha",week:"Hafta",month:"Oy",stars:"Stars",active:"Premium faol: ",
+ soon:"Hozircha video yo'q",err:"Xatolik. Qayta urinib ko'ring.",paid:"Premium yoqildi!",ep:"qism",ref:"Do'stlarni taklif qiling",refd:"har bir do'st uchun +{d} kun Premium",inv:"Taklif qilinganlar",share:"Ulashish",mydubs:"🎬 Mening dublyajlarim",cat:"📺 Katalog",all:"Hammasi",renamePrompt:"Yangi nom kiriting:",delConfirm:"Video o'chirilsinmi?"},
+ ru:{home:"Главная",prem:"Premium",eps:"Серии",audio:"Язык озвучки",close:"Закрыть",next:"Следующая →",nextin:"Серия {n} — через {s} с",nownext:"▶ Сейчас",stay:"Отмена",theend:"Следующей серии пока нет",
+ free:"Бесплатно, с рекламой",noads:"Просмотр без рекламы",week:"Неделя",month:"Месяц",stars:"Stars",active:"Premium активен до: ",
+ soon:"Пока нет видео",err:"Ошибка. Попробуйте ещё раз.",paid:"Premium включён!",ep:"сер.",ref:"Пригласите друзей",refd:"+{d} дн. Premium за каждого друга",inv:"Приглашено",share:"Поделиться",mydubs:"🎬 Мои дубляжи",cat:"📺 Каталог",all:"Все",renamePrompt:"Введите новое название:",delConfirm:"Удалить видео?"}};
+let ui=(tg.initDataUnsafe?.user?.language_code==="ru")?"ru":"uz";try{ui=localStorage.getItem("ui")||ui}catch(e){}
+let aud=ui,cfg={},me={},cur=null,curEp=0,selCat="",curPlayKey="";
+const $=id=>document.getElementById(id),t=k=>D[ui][k];
+const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function api(p,body,method){
+ const r=await fetch("/api/"+p,{method:method||(body?"POST":"GET"),
+  headers:{"X-Init-Data":tg.initData,"Content-Type":"application/json"},
+  body:body?JSON.stringify(body):undefined});
+ if(!r.ok)throw new Error(r.status);return r.json()
+}
+function labels(){$("n1").textContent="🎬 "+t("home");$("n2").textContent="⭐ "+t("prem");
+ $("bclose").textContent=t("close");$("bnext").textContent=t("next");$("ui").value=ui}
+$("ui").onchange=e=>{ui=aud=e.target.value;try{localStorage.setItem("ui",ui)}catch(x){}labels();home()};
+function nav(i){["n1","n2","n3"].forEach((id,k)=>{const e=$(id);if(e)e.classList.toggle("on",i==k+1)})}
+const fmtDur=Sched.fmtDur;
+
+async function home(){await home_();banners()}
+function bxHTML(b,extra){return b.map(x=>x.network==="image"?`<div class="bx ${extra||""}"><img src="${esc(x.src)}" ${x.link?`onclick="tg.openLink('${esc(x.link)}')"`:""} alt=""></div>`:`<div class="bx ${extra||""}"><iframe sandbox="allow-scripts allow-popups" srcdoc="${esc(x.html)}"></iframe></div>`).join("")}
+async function banners(){
+ try{const b=await api("banners");if(!b.length)return;
+  $("v").insertAdjacentHTML("afterbegin",`<div id="bn">${bxHTML(b)}</div>`)}catch(e){}}
+async function home_(){
+ nav(1);
+ try{
+  const [L,dubs,cats,lb]=await Promise.all([api("series"),api("dubs").catch(()=>[]),api("categories").catch(()=>[]),api("banners?pos=list").catch(()=>[])]);
+  let h="";
+  if(dubs.length){
+   h+=`<div class="pad"><h3>${t("mydubs")}</h3></div><div class="grid">${dubs.map(d=>`
+    <div class="s" onclick="playDub(${d.id})">
+     <div class="s-acts" onclick="event.stopPropagation()">
+      <button onclick="renameDub(${d.id},'${esc(d.title||"Video").replace(/'/g,"&#39;")}')">✏️</button>
+      <button onclick="delDub(${d.id})">🗑</button>
+     </div>
+     <b>${esc(d.title||"Video")}</b>
+     <small>${esc(d.target.toUpperCase())} · ${fmtDur(d.duration)}</small>
+    </div>`).join("")}</div>`;
+  }
+  const catNames=[];
+  cats.forEach(c=>{const nm=c[ui]||c.uz;if(nm&&!catNames.includes(nm))catNames.push(nm)});
+  L.forEach(s=>{const c=s.category||s.genre;if(c&&!catNames.includes(c))catNames.push(c)});
+  const filtered=selCat?L.filter(s=>(s.category||s.genre||"").toLowerCase()===selCat.toLowerCase()):L;
+  if(L.length||catNames.length){
+   h+=`<div class="pad"><h3>${t("cat")}</h3></div>`;
+   if(catNames.length){
+    h+=`<div class="cats"><button class="${!selCat?"on":""}" onclick="selCat='';home()">${t("all")}</button>${catNames.map(c=>`<button class="${selCat===c?"on":""}" onclick="selCat='${esc(c).replace(/'/g,"&#39;")}';home()">${esc(c)}</button>`).join("")}</div>`;
+   }
+   h+=filtered.length?`<div class="grid">${filtered.map((s,i)=>{
+    const bg=s.poster?`style="background-image:url('${esc(s.poster)}')"`:``;
+    const catTxt=s.category||s.genre||"";
+    const ad=(lb.length&&(i===3||i===9))?bxHTML([lb[(i===3?0:1)%lb.length]],"wide"):"";      // katalog orasida: 4-va 10-kartadan keyin
+    return `<div class="s ${s.poster?"has-img":""}" ${bg} onclick="open_(${s.id})">
+     ${catTxt?`<span class="badge">${esc(catTxt)}</span>`:""}
+     <b>${esc(s[ui]||s.uz)}</b>
+     <small>${s.cnt}/${s.total} ${t("ep")}</small>
+    </div>${ad}`;
+   }).join("")}</div>`:`<p class="pad mut">${t("soon")}</p>`;
+  }
+  $("v").innerHTML=h||`<p class="pad mut">${t("soon")}</p>`;
+ }catch(e){$("v").innerHTML=`<p class="pad mut">${t("err")}</p>`}
+}
+
+async function renameDub(id,oldTitle){
+ const title=prompt(t("renamePrompt"),oldTitle);
+ if(!title||!title.trim())return;
+ try{await api(`dubs/${id}/rename`,{title:title.trim()});home()}catch(e){tg.showAlert(t("err"))}
+}
+async function delDub(id){
+ if(!confirm(t("delConfirm")))return;
+ try{await api(`dubs/${id}`,null,"DELETE");home()}catch(e){tg.showAlert(t("err"))}
+}
+
+async function open_(id){
+ const [s,db_]=await Promise.all([api("series/"+id),api("banners?pos=detail").catch(()=>[])]);cur=s;
+ const langs=[...new Set(s.episodes.flatMap(e=>e.langs))];if(!langs.includes(aud)&&langs.length)aud=langs[0];
+ const cat=s.category||s.genre||"";
+ const desc=s["desc_"+ui]||s.desc_uz||s.desc_ru||"";
+ $("v").innerHTML=`<div class="pad">
+  ${s.poster?`<img class="poster-lg" src="${esc(s.poster)}" alt="">`:""}
+  <h2>${esc(s[ui]||s.uz)}</h2>
+  ${cat?`<span class="badge">${esc(cat)}</span>`:""}
+  ${desc?`<p class="mut">${esc(desc)}</p>`:""}
+  <p class="mut">${t("free")}</p>
+  <div class="chips">${t("audio")}: ${["uz","ru"].filter(l=>langs.includes(l)).map(l=>`<button class="${l==aud?"on":""}" onclick="aud='${l}';open_(${id})">${l.toUpperCase()}</button>`).join(" ")}</div>
+  <h3>${t("eps")}</h3>
+  <div class="eps">${Array.from({length:Math.max(s.total,...s.episodes.map(e=>e.ep),0)},(_,i)=>{const n=i+1,e=s.episodes.find(x=>x.ep==n),ok=e&&e.langs.includes(aud);
+  return `<button ${ok?"":"disabled"} onclick="play(${n})">${String(n).padStart(2,"0")}</button>`}).join("")}</div>
+  ${bxHTML(db_)}
+ </div>`;
+}
+
+/* ===== Pleyer: reklama joylari (boshida/o'rtasida/oxirida/pauza) va tez boshlanish ===== */
+let plan={slots:[]},marks=[],shownMarks={},adBusy=false,srvDur=0,pauseT=0;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function overlay(on){$("sp").style.display=on?"flex":"none"}
+
+function runSponsor(spn){return new Promise(res=>{
+ const box=$("sx_body"),skip=$("sx_skip"),lab=$("sx_t");box.innerHTML="";skip.style.display="none";skip.textContent="Davom etish ⏭";
+ const v=document.createElement("video");v.playsInline=true;v.autoplay=true;v.disablePictureInPicture=true;
+ v.setAttribute("controlsList","nodownload noremoteplayback");v.style.cssText="width:100%;height:100%;object-fit:contain;background:#000";
+ let t0=0,done=false;const fin=ok=>{if(done)return;done=true;clearInterval(tick);clearTimeout(guard);try{v.pause();v.removeAttribute("src");v.load()}catch(e){}overlay(false);res(ok)};
+ const tick=setInterval(()=>{if(!t0)return;const el=(Date.now()-t0)/1000;
+  lab.textContent=spn.duration?`Reklama · ${Math.max(0,Math.ceil(spn.duration-el))}s`:"Reklama";
+  if(Sched.canSkip(el,spn.skip_after))skip.style.display=""},250);
+ const guard=setTimeout(()=>{if(!t0)fin(false)},15000);
+ v.onplaying=()=>{if(!t0)t0=Date.now()};v.onended=()=>fin(true);v.onerror=()=>fin(false);
+ if(spn.link)v.onclick=()=>{try{tg.openLink(spn.link)}catch(e){}};
+ skip.onclick=()=>fin(true);
+ box.appendChild(v);overlay(true);v.src=spn.url;v.play().catch(()=>{});
+})}
+
+function runStatic(slot){return new Promise(res=>{
+ const box=$("sx_body"),skip=$("sx_skip"),lab=$("sx_t");box.innerHTML="";skip.style.display="none";skip.textContent="Davom etish ⏭";
+ if(slot.network==="html"){const f=document.createElement("iframe");f.setAttribute("sandbox","allow-scripts allow-popups");f.srcdoc=slot.html;box.appendChild(f)}
+ else{const im=document.createElement("img");im.src=slot.src;if(slot.link)im.onclick=()=>{try{tg.openLink(slot.link)}catch(e){}};box.appendChild(im)}
+ let el=0;const wait=slot.skip_after||5;overlay(true);
+ const tick=setInterval(()=>{el++;lab.textContent=el<wait?`Reklama · ${wait-el}s`:"Reklama";if(el>=wait)skip.style.display=""},1000);
+ skip.onclick=()=>{clearInterval(tick);box.innerHTML="";overlay(false);res(true)};
+})}
+
+async function runSlot(slot){
+ try{
+  if(slot.network==="adsgram"){if(!window.Adsgram)return false;await window.Adsgram.init({blockId:slot.block_id}).show();return true}
+  if(slot.network==="video"&&slot.sponsor)return await runSponsor(slot.sponsor);
+  if(slot.network==="html"||slot.network==="image")return await runStatic(slot);
+ }catch(e){}
+ return false;
+}
+/* required: 3 urinish + zaxira sponsor; strict bo'lmasa oxirida video ochiladi (uchinchi tomon tarmog'ida to'ldirish bo'lmasligi mumkin) */
+async function runSlotPolicy(slot){
+ for(let a=0;a<(slot.required?3:1);a++){
+  if(await runSlot(slot))return true;
+  if(slot.fallback_slot&&await runSlot(slot.fallback_slot))return true;
+  if(slot.required&&a<2)await sleep(Sched.retryDelay(a));
+ }
+ return !(slot.required&&slot.strict);
+}
+async function runGroup(list){for(const s of list){if(!(await runSlotPolicy(s)))return false}return true}
+
+async function startPlayer(r,hasNext,playKey){
+ plan=r.plan||{slots:[]};shownMarks={};marks=Sched.midMarks(plan);srvDur=r.duration||0;adBusy=true;
+ hideEnd();$("seek").value=0;
+ $("bnext").style.display=hasNext&&hasNextEp()?"":"none";
+ curPlayKey=playKey||"";
+ const v=$("vid");v.pause();
+ $("pl").style.display="flex";$("tc").textContent=`0:00 / ${fmtDur(srvDur)}`;
+ // Tezlik: video reklama davomida fonda yuklanadi (preload) — reklamadan keyin darrov boshlanadi
+ v.preload="auto";v.src=r.url;try{v.load()}catch(e){}
+ wm(r.watermark);
+ const ok=await runGroup(Sched.slotsAt(plan,"pre"));
+ adBusy=false;
+ if(!ok){closePl();return}
+ v.onloadedmetadata=()=>{
+  try{
+   const saved=parseFloat(localStorage.getItem("pos_"+curPlayKey)||"0"),d=Sched.bestDuration(v.duration,srvDur);
+   if(saved>2&&d&&saved<d-3)v.currentTime=saved;
+  }catch(e){}
+  $("tc").textContent=`${fmtDur(v.currentTime)} / ${fmtDur(Sched.bestDuration(v.duration,srvDur))}`;
+ };
+ if(v.readyState>=1)v.onloadedmetadata();
+ v.play().catch(()=>updUI());      // brauzer avto-playni to'ssa: katta ▶ ko'rinadi, bosilsa davom etadi
+}
+function savePos(){
+ const v=$("vid");
+ if(curPlayKey&&v.currentTime>0){try{localStorage.setItem("pos_"+curPlayKey,String(Math.floor(v.currentTime)))}catch(e){}}
+}
+async function midRoll(slot){const v=$("vid");adBusy=true;v.pause();const ok=await runSlotPolicy(slot);adBusy=false;if(ok)v.play().catch(()=>{});else closePl()}
+function checkMarks(){if(adBusy)return;const v=$("vid"),m=Sched.dueMark(marks,shownMarks,v.currentTime);if(m)midRoll(m.slot)}
+let seeking=false,swiped=false,pref=null,endT=0;
+function durNow(){return Sched.bestDuration($("vid").duration,srvDur)}
+function updUI(){const v=$("vid"),d=durNow();
+ $("tc").textContent=`${fmtDur(v.currentTime)} / ${fmtDur(d)}`;
+ if(!seeking&&d)$("seek").value=Math.min(1000,Math.round(v.currentTime/d*1000));
+ $("pp").textContent=v.paused?"▶":"⏸";$("stage").classList.toggle("paused",v.paused&&!adBusy&&!$("endc").classList.contains("on"))}
+$("seek").addEventListener("input",()=>{seeking=true;const d=durNow();$("tc").textContent=`${fmtDur($("seek").value/1000*d)} / ${fmtDur(d)}`});
+$("seek").addEventListener("change",()=>{const d=durNow(),v=$("vid");if(d)v.currentTime=Math.min(d-0.1,$("seek").value/1000*d);seeking=false;updUI()});
+$("pp").onclick=()=>{const v=$("vid");v.paused?v.play().catch(()=>{}):v.pause()};
+$("stage").addEventListener("click",e=>{if(swiped){swiped=false;return}if(e.target.closest("#endc"))return;const v=$("vid");if(adBusy)return;v.paused?v.play().catch(()=>{}):v.pause()});
+let ty0=0;
+$("stage").addEventListener("touchstart",e=>{ty0=e.touches[0].clientY},{passive:true});
+$("stage").addEventListener("touchend",e=>{const dy=ty0-(e.changedTouches[0]||{clientY:ty0}).clientY;
+ if(Math.abs(dy)>90&&!adBusy){swiped=true;dy>0?nextEp():prevEp();setTimeout(()=>{swiped=false},400)}},{passive:true});
+["play","pause","playing","waiting","seeked","loadedmetadata"].forEach(ev=>$("vid").addEventListener(ev,updUI));
+function hasEp(n){return !!(cur&&cur.episodes.find(x=>x.ep==n&&x.langs.includes(aud)))}
+function hasNextEp(){return hasEp(curEp+1)}
+async function prefetchNext(){
+ if(pref||!cur||!hasNextEp())return;const n=curEp+1;pref={ep:n,r:null};
+ try{const r=await api("play",{series:cur.id,ep:n,lang:aud});if(!r.locked&&pref&&pref.ep===n){pref.r=r;const nv=$("nv");nv.src=r.url;nv.load()}}catch(e){pref=null}
+}
+function hideEnd(){clearInterval(endT);$("endc").classList.remove("on")}
+function showEnd(){
+ const nv=hasNextEp();$("endc").classList.add("on");$("stage").classList.remove("paused");
+ $("endgo").style.display=nv?"":"none";$("endgo").textContent=t("nownext");$("endno").textContent=nv?t("stay"):t("close");
+ $("endgo").onclick=()=>{hideEnd();nextEp()};$("endno").onclick=()=>{hideEnd();if(!nv)closePl()};
+ if(!nv){$("endt").textContent=t("theend");return}
+ let s=3;const n=curEp+1,tick=()=>{$("endt").textContent=t("nextin").replace("{n}",n).replace("{s}",s)};tick();
+ clearInterval(endT);endT=setInterval(()=>{s--;if(s<=0){hideEnd();nextEp()}else tick()},1000);
+}
+$("vid").addEventListener("timeupdate",()=>{
+ const v=$("vid"),d=durNow();
+ updUI();
+ if(Math.floor(v.currentTime)%3===0)savePos();
+ if(d&&v.currentTime/d>0.6)prefetchNext();
+ checkMarks();
+});
+$("vid").addEventListener("seeked",checkMarks);
+$("vid").addEventListener("durationchange",updUI);
+$("vid").addEventListener("pause",()=>{clearTimeout(pauseT);if(adBusy||$("vid").ended)return;
+ const ps=Sched.slotsAt(plan,"pause").filter(s=>s.network==="html"||s.network==="image");
+ if(ps.length)pauseT=setTimeout(async()=>{if(!$("vid").paused||adBusy)return;adBusy=true;await runStatic(ps[0]);adBusy=false},(ps[0].after_sec||5)*1000)});
+$("vid").addEventListener("play",()=>clearTimeout(pauseT));
+function seekBy(sec){const v=$("vid"),d=Sched.bestDuration(v.duration,srvDur);if(d)v.currentTime=Math.max(0,Math.min(d,v.currentTime+sec))}
+async function play(n,pass){
+ try{
+  let r=null;
+  if(pref&&pref.ep===n&&pref.r&&!pass){r=pref.r}
+  pref=null;try{const nv=$("nv");nv.removeAttribute("src");nv.load()}catch(e){}
+  if(!r)r=await api("play",{series:cur.id,ep:n,lang:aud,pass:pass||""});
+  if(r.locked){          // server: sponsor ko'rilmaguncha video manzili berilmaydi
+   if(!(await runSponsor(r.sponsor))){tg.showAlert(t("err"));return}
+   let d=null;for(let a=0;a<12&&!d;a++){try{d=await api("ad_done",{ad_token:r.ad_token})}catch(e){await sleep(1000)}}
+   if(!d){tg.showAlert(t("err"));return}
+   return play(n,d.pass);
+  }
+  curEp=n;await startPlayer(r,true,`ep_${cur.id}_${n}_${aud}`);
+ }catch(e){tg.showAlert(t("err"))}
+}
+async function playDub(id){try{cur=null;const r=await api("play_dub",{id});await startPlayer(r,false,`dub_${id}`)}catch(e){tg.showAlert(t("err"))}}
+let wmT;function wm(txt){const w=$("wm");w.textContent=txt;clearInterval(wmT);
+ const mv=()=>{w.style.left=Math.random()*70+"%";w.style.top=(10+Math.random()*60)+"%"};mv();wmT=setInterval(mv,4000)}
+function closePl(){clearTimeout(pauseT);hideEnd();pref=null;try{$("nv").removeAttribute("src")}catch(e){}savePos();const v=$("vid");v.pause();v.removeAttribute("src");v.load();$("pl").style.display="none";overlay(false);clearInterval(wmT)}
+function nextEp(){if(cur&&hasNextEp())play(curEp+1)}
+function prevEp(){if(cur&&curEp>1&&hasEp(curEp-1))play(curEp-1)}
+$("vid").addEventListener("ended",async()=>{
+ if(adBusy)return;adBusy=true;
+ if(curPlayKey){try{localStorage.removeItem("pos_"+curPlayKey)}catch(e){}}
+ await runGroup(Sched.slotsAt(plan,"post"));
+ adBusy=false;showEnd();      // ReelShort kabi: 3 soniya hisoblagich, keyin avtomatik keyingi qism
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){savePos();$("vid").pause()}});
+/* Saqlashni qiyinlashtirish: kontekst menyu, sudrash, tez tugmalar (ekran yozuvini/skrinshotni to'xtata olmaydi) */
+["contextmenu","dragstart","selectstart"].forEach(ev=>document.addEventListener(ev,e=>{if(e.target.closest&&e.target.closest("#pl,#sp"))e.preventDefault()}));
+document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&["s","u","p"].includes(e.key.toLowerCase()))e.preventDefault()});
+
+async function premium(){nav(2);me=await api("me");let rf={link:"",count:0,days:0};try{rf=await api("ref")}catch(e){}
+ $("v").innerHTML=`<div class="pad"><h2>⭐ Premium</h2><p class="mut">${t("noads")}</p>
+ ${me.premium?`<div class="card">${t("active")}${new Date(me.until*1000).toLocaleDateString()}</div>`:""}
+ ${Object.entries(cfg.plans||{}).map(([k,p])=>`<div class="card"><b>${t(k)||k}</b><div class="price">${p.stars} ⭐</div>
+ <small class="mut">${p.days} ${ui=="ru"?"дн.":"kun"}</small><button class="gb" onclick="buy('${k}')">${t("stars")}</button></div>`).join("")}
+ <div class="card"><b>🎁 ${t("ref")}</b><p class="mut">${t("refd").replace("{d}",rf.days)}</p>
+ <p class="mut">${t("inv")}: ${rf.count}</p>
+ <button class="gb" onclick="tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent('${rf.link}'))">${t("share")}</button></div></div>`}
+async function buy(plan){try{const r=await api("invoice",{plan});tg.openInvoice(r.link,async s=>{
+ if(s==="paid"){tg.showAlert(t("paid"));me=await api("me");premium()}})}catch(e){tg.showAlert(t("err"))}}
+
+let admData=null;
+async function admin(){await admin_();if(me.admin)adminExtras()}
+async function admin_(){
+ if(!me.admin){home();return}
+ nav(3);
+ try{
+  const d=await api("admin/overview"),st=d.stats,cf=d.settings;
+  admData=d;
+  const catOpts=(d.categories||[]).map(c=>`<option value="${esc(c.uz)}">${esc(c.uz)}</option>`).join("");
+  $("v").innerHTML=`<div class="pad"><h2>🛠 Admin Panel</h2>
+  <div class="kpis">
+   <div class="kpi"><small class="mut">Dublyaj</small><b>${esc(d.backend)} ${d.ready?"✅":"❌"}</b></div>
+   <div class="kpi"><small class="mut">Navbat / Bugun</small><b>${st.queue} / ${st.jobs_today}</b></div>
+   <div class="kpi"><small class="mut">Foydalanuvchilar</small><b>${st.users} (⭐${st.premium})</b></div>
+   <div class="kpi"><small class="mut">So'rovlar / Seriallar</small><b>${st.open_requests} / ${st.series}</b></div>
+  </div>
+  <div class="card"><b>🎙 Dublyaj va API</b>
+   <label class="mut">Backend</label>
+   <select id="a_bk"><option value="auto">auto</option><option value="cloud">cloud</option><option value="local">local</option></select>
+   <label class="mut">Groq Whisper model</label><input id="a_gm" value="${esc(cf.groq_model)}">
+   <label class="mut">Groq LLM tarjima model (off = o'chirish)</label><input id="a_glm" value="${esc(cf.groq_llm_model)}">
+   <label class="mut">Groq API Key (${esc(cf.groq_api_key||"—")})</label><input id="a_gk" placeholder="Yangi kalit kiriting...">
+   <label class="mut">ElevenLabs API Key — ovoz klonlash (${esc(cf.elevenlabs_api_key||"—")})</label><input id="a_ek" placeholder="sk_... (ixtiyoriy)">
+   <label class="mut">Kunlik limit / Max daqiqa</label>
+   <div class="row"><input id="a_dl" type="number" value="${esc(cf.daily_limit)}"><input id="a_mm" type="number" value="${esc(cf.max_minutes)}"></div>
+   <button class="gb" onclick="saveAdm()">Saqlash</button>
+  </div>
+  <div class="card"><b>🎭 Personajlar ovozi (o'zbekcha dublyaj)</b>
+   <p class="mut">Har bir personaj alohida ovozda gapiradi. ElevenLabs ovozlarini (voice ID) vergul bilan kiriting: birinchi ovoz eng ko'p gapiradigan personajga beriladi. Ovozlarni avval ElevenLabs'da «My Voices»ga qo'shing.</p>
+   <label class="mut">👨 Erkak ovozlar (ID1,ID2,ID3)</label><input id="a_vm" value="${esc(cf.el_voices_male)}" placeholder="voice_id, voice_id, ...">
+   <label class="mut">👩 Ayol ovozlar (ID1,ID2)</label><input id="a_vf" value="${esc(cf.el_voices_female)}" placeholder="voice_id, voice_id, ...">
+   <label class="mut">Eleven model (o'zbekchani qo'llaydigan, masalan eleven_v3)</label><input id="a_em" value="${esc(cf.elevenlabs_model)}">
+   <div class="row"><div><label class="mut">Alohida ovozlar soni</label><input id="a_ms" type="number" min="1" max="12" value="${esc(cf.max_speakers)}"></div>
+   <div><label class="mut">Klonlash</label><select id="a_cl"><option value="1">ON (asl ovozga o'xshash)</option><option value="0">OFF (faqat tanlangan ovozlar)</option></select></div></div>
+   <label class="mut">Dublyaj tillari (uz yoki uz,ru)</label><input id="a_dl2" value="${esc(cf.dub_langs)}">
+   <button class="gb" onclick="saveAdm()">Saqlash</button>
+  </div>
+  <div class="card"><b>🌐 Bot rejimi: Webhook / Polling</b>
+   <p class="mut">Hozir ishlayapti: <b>${d.hook.active==="webhook"?"🌐 webhook":"📡 polling"}</b> · tanlov: <b>${esc(d.hook.setting)}</b></p>
+   <small class="mut">Telegram webhook: ${esc(d.hook.webhook||"—")} · kutilayotgan: ${d.hook.pending} · oxirgi xato: ${esc(d.hook.error||"—")}</small>
+   <label class="mut">Rejim</label>
+   <select id="h_m"><option value="polling">📡 Polling — manzil shart emas</option><option value="webhook">🌐 Webhook — doimiy https manzil kerak</option><option value="auto">♻️ Avto — manzil bo'lsa webhook, bo'lmasa polling</option></select>
+   <label class="mut">Webhook manzili (https://...) — bo'sh bo'lsa joriy public_url</label>
+   <input id="h_u" value="${esc(d.hook.public_url)}" placeholder="https://sizning-domen.example">
+   <button class="gb" onclick="applyMode()">Qo'llash</button>
+  </div>
+  <div class="card"><b>💾 Backup</b>
+   <label class="mut">Backup kanal ID / @username</label><input id="a_bkch" value="${esc(cf.backup_channel_id)}" placeholder="-1001234567890">
+   <div class="row"><button class="gb" onclick="saveBackupCh()">Saqlash</button><button class="gb" onclick="runBackup()">📤 Hozir Backup</button></div>
+  </div>
+  <div class="card"><b>📁 Kategoriyalar</b>
+   ${(d.categories||[]).map(c=>`<div class="row" style="align-items:center;margin:4px 0"><span>${esc(c.uz)} / ${esc(c.ru)}</span><button class="db" style="flex:0" onclick="delCat(${c.id})">🗑</button></div>`).join("")||`<p class="mut">Yo'q</p>`}
+   <div class="row"><input id="c_uz" placeholder="Kategoriya (UZ)"><input id="c_ru" placeholder="Категория (RU)"></div>
+   <button class="gb" onclick="addCat()">Qo'shish</button>
+  </div>
+  <div class="card" style="border:1px solid var(--gold)"><b>⚡ Tayyor videoni serialga qo'shish</b>
+   <p class="mut">Qayta tarjima/dublyaj QILINMAYDI — fayl shunday saqlanadi (faqat mini app uchun tezlashtiriladi). Qism raqami avtomatik tanlanadi.</p>
+   <select id="qa_s" onchange="qaSync()">${d.series.map(s=>`<option value="${s.id}">№${s.id} ${esc(s.uz||s.ru)}</option>`).join("")}</select>
+   <div class="row"><input id="qa_ep" type="number" min="1" placeholder="Boshlang'ich qism №">
+    <select id="qa_l">${(d.dub_langs||["uz"]).map(l=>`<option value="${l}">${l.toUpperCase()}</option>`).join("")}</select></div>
+   <input id="qa_f" type="file" accept="video/*" multiple>
+   <div class="qm" id="qa_list"></div>
+   <button class="gb" id="qa_b" onclick="quickAdd()">⬆️ Qo'shish</button>
+  </div>
+  <div class="card"><b>📺 Yangi serial</b>
+   <input id="s_uz" placeholder="Sarlavha (UZ)"><input id="s_ru" placeholder="Заголовок (RU)">
+   <label class="mut">Kategoriya</label><select id="s_cat">${catOpts}<option value="">—</option></select>
+   <div class="row"><input id="s_gn" placeholder="Janr"><input id="s_ep" type="number" placeholder="Qismlar"></div>
+   <textarea id="s_duz" rows="2" placeholder="Tavsif (UZ)"></textarea>
+   <textarea id="s_dru" rows="2" placeholder="Описание (RU)"></textarea>
+   <button class="gb" onclick="addSer()">Qo'shish</button>
+  </div>
+  <div class="card"><b>🎞 Seriallarni tahrirlash / o'chirish</b>
+   ${d.series.map(s=>`
+    <div style="border-top:1px solid var(--line);padding-top:10px;margin-top:10px">
+     <div class="row" style="align-items:center">
+      <b>№${s.id} ${esc(s.uz)}</b>
+      <button style="flex:0" onclick="toggleSerEdit(${s.id})">✏️</button>
+      <button class="db" style="flex:0" onclick="delSer(${s.id})">🗑</button>
+     </div>
+     <small class="mut">${esc(s.category||s.genre||"—")} · ${s.cnt}/${s.total} qism ${s.poster?"· 🖼":""}</small>
+     <div id="se_${s.id}" style="display:none;margin-top:8px">
+      <input id="se_uz_${s.id}" value="${esc(s.uz)}" placeholder="Sarlavha (UZ)">
+      <input id="se_ru_${s.id}" value="${esc(s.ru)}" placeholder="Заголовок (RU)">
+      <div class="row"><input id="se_cat_${s.id}" value="${esc(s.category)}" placeholder="Kategoriya"><input id="se_gn_${s.id}" value="${esc(s.genre)}" placeholder="Janr"></div>
+      <input id="se_ep_${s.id}" type="number" value="${s.total}" placeholder="Qismlar">
+      <textarea id="se_duz_${s.id}" rows="2" placeholder="Tavsif (UZ)">${esc(s.desc_uz)}</textarea>
+      <textarea id="se_dru_${s.id}" rows="2" placeholder="Описание (RU)">${esc(s.desc_ru)}</textarea>
+      <label class="mut">🖼 Poster rasm yuklash</label>
+      <input type="file" accept="image/*" onchange="uploadPoster(${s.id},this)">
+      ${s.poster?`<button class="db" onclick="delPoster(${s.id})">🖼 Rasmni o'chirish</button>`:""}
+      <button class="gb" onclick="saveSer(${s.id})">Saqlash</button>
+      <div style="border:1px dashed var(--line);border-radius:10px;padding:8px;margin:8px 0">
+       <b>⬆️ Qism yuklash</b> <small class="mut">(hajm cheklovisiz, bo'laklab; uzilsa davom etadi)</small>
+       <div class="row"><input id="up_ep_${s.id}" type="number" min="1" value="${Math.max(0,...(s.episodes||[]).map(e=>e.ep))+1}" placeholder="Boshlang'ich qism №">
+        <select id="up_l_${s.id}">${(d.dub_langs||["uz"]).map(l=>`<option value="${l}">${l.toUpperCase()}</option>`).join("")}</select></div>
+       <select id="up_k_${s.id}"><option value="raw">📼 Tayyor video, shunchaki saqlash (raw) — tez</option><option value="dub">🎙 Dublyaj + asl fon (dub) — sekin</option><option value="dubonly">🔇 Faqat dublyaj (dubonly) — sekin</option></select>
+       <input id="up_f_${s.id}" type="file" accept="video/*" multiple>
+       <small class="mut">Bir nechta video tanlash mumkin: qism raqami fayl nomidan olinadi (1.mp4, 2.mp4...), topilmasa boshlang'ich raqamdan ketma-ket. Bir vaqtda 2 ta yuklanadi.</small>
+       <div class="qm" id="up_list_${s.id}"></div>
+       <button class="gb" id="up_b_${s.id}" onclick="uploadMany(${s.id})">⬆️ Yuklash</button>
+       <small class="mut" id="up_s_${s.id}"></small>
+      </div>
+      <div>${(s.episodes||[]).map(ep=>`<span class="ep-chip">${ep.ep}-qism (${esc(ep.lang)}) <button class="db" onclick="delEp(${ep.id})">✕</button></span>`).join("")}</div>
+     </div>
+    </div>
+   `).join("")||`<p class="mut">Seriallar yo'q</p>`}
+  </div>
+  <div class="card"><b>📝 /start xabarlari</b>
+   <label class="mut">O'zbekcha (/start)</label><textarea id="a_wuz" rows="2" placeholder="Standart xabar">${esc(cf.welcome_uz)}</textarea>
+   <label class="mut">Ruscha (/start)</label><textarea id="a_wru" rows="2" placeholder="Стандартный текст">${esc(cf.welcome_ru)}</textarea>
+   <button class="gb" onclick="saveAdm()">Saqlash</button>
+  </div>
+  <div class="card"><b>⭐ Premium boshqaruvi</b>
+   <div class="row"><input id="p_id" type="number" placeholder="User ID"><input id="p_d" type="number" value="30" placeholder="Kun"></div>
+   <div class="row"><button class="gb" onclick="grantAdm(1)">Berish</button><button class="gb" onclick="grantAdm(0)">Olib tashlash</button></div>
+  </div>
+  <div class="card"><b>🎞 Ochiq so'rovlar</b>
+   ${d.requests.length?d.requests.map(r=>`<div class="row" style="align-items:center;margin:6px 0"><span>№${r.id} ${esc(r.title)}</span><button style="flex:0" onclick="doneReq(${r.id})">✅</button></div>`).join(""):`<p class="mut">Yo'q</p>`}
+  </div></div>`;
+  $("a_bk").value=cf.dub_backend||"auto";
+  if($("qa_s"))qaSync();
+  $("a_cl").value=(cf.el_clone||"1")==="0"?"0":"1";
+  $("h_m").value=d.hook.setting||"auto";
+ }catch(e){$("v").innerHTML=`<p class="pad mut">${t("err")}</p>`}
+}
+function toggleSerEdit(id){const el=$("se_"+id);el.style.display=el.style.display==="none"?"block":"none"}
+async function saveAdm(){try{
+ const ups=[["dub_backend",$("a_bk").value],["groq_model",$("a_gm").value],["groq_llm_model",$("a_glm").value],["daily_limit",$("a_dl").value],["max_minutes",$("a_mm").value],["welcome_uz",$("a_wuz").value],["welcome_ru",$("a_wru").value],
+  ["el_voices_male",$("a_vm").value],["el_voices_female",$("a_vf").value],["elevenlabs_model",$("a_em").value||"eleven_v3"],
+  ["max_speakers",$("a_ms").value||"6"],["el_clone",$("a_cl").value],["dub_langs",$("a_dl2").value||"uz"]];
+ if($("a_gk").value.trim())ups.push(["groq_api_key",$("a_gk").value.trim()]);
+ if($("a_ek").value.trim())ups.push(["elevenlabs_api_key",$("a_ek").value.trim()]);
+ let elMsg="";
+ for(const [key,value] of ups){
+  const res=await api("admin/setting",{key,value});
+  if(res.elevenlabs){elMsg=res.elevenlabs.ok?`\nElevenLabs ✅ (${res.elevenlabs.tier}, qoldiq: ${res.elevenlabs.remaining})`:`\nElevenLabs ⚠️ ${res.elevenlabs.error||""}`}
+ }
+ tg.showAlert("✅ Saqlandi"+elMsg);admin()}catch(e){tg.showAlert(t("err"))}}
+async function apiRaw(p,body,method){
+ const r=await fetch("/api/"+p,{method:method||(body?"POST":"GET"),headers:{"X-Init-Data":tg.initData,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+ let j={};try{j=await r.json()}catch(e){}
+ if(!r.ok)throw new Error(typeof j.detail==="string"?j.detail:String(r.status));return j}
+async function applyMode(){
+ try{const r=await apiRaw("admin/mode",{mode:$("h_m").value,url:$("h_u").value.trim()});tg.showAlert(r.message||"✅ OK");admin()}
+ catch(e){tg.showAlert("❌ "+e.message)}}
+function newUpId(){const a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,b=>b.toString(16).padStart(2,"0")).join("")}
+/* Bo'laklab yuklash (uzilsa davom etadi). Qaytaradi: {up,key} */
+async function chunkUpload(fi,tag,setStatus){
+ const key=`up_${tag}_${fi.name}_${fi.size}`;let up="";try{up=localStorage.getItem(key)||""}catch(e){}
+ if(!up){up=newUpId();try{localStorage.setItem(key,up)}catch(e){}}
+ const CH=8*1024*1024;let off=0;
+ try{const h=await api("admin/upload/status?up="+up);if(h.size>0&&h.size<=fi.size)off=h.size}catch(e){}
+ while(off<fi.size){
+  const end=Math.min(off+CH,fi.size);let ok=false,lastErr="";
+  for(let a=0;a<5&&!ok;a++){
+   try{
+    const r=await fetch(`/api/admin/upload/chunk?up=${up}&off=${off}&total=${fi.size}`,{method:"POST",headers:{"X-Init-Data":tg.initData,"Content-Type":"application/octet-stream"},body:fi.slice(off,end)});
+    if(r.ok){off=(await r.json()).size;ok=true}
+    else if(r.status===409){off=+(await r.json()).detail||0;ok=true}
+    else if([401,403,413].includes(r.status)){throw new Error("HTTP "+r.status)}
+    else{lastErr="HTTP "+r.status;await sleep(Sched.retryDelay(a))}
+   }catch(e){if(String(e.message).startsWith("HTTP"))throw e;lastErr=e.message;await sleep(Sched.retryDelay(a))}
+  }
+  if(!ok)throw new Error("Yuklash uzildi ("+lastErr+"). Qayta bosing — davom etadi.");
+  setStatus(`⬆️ ${Math.min(100,Math.round(off*100/fi.size))}% (${(off/1048576).toFixed(0)} / ${(fi.size/1048576).toFixed(0)} MB)`);
+ }
+ return {up,key};
+}
+function qaSync(){
+ const sid=+$("qa_s").value,ser=(admData.series||[]).find(x=>x.id==sid)||{episodes:[]};
+ $("qa_ep").value=Math.max(0,...ser.episodes.map(e=>e.ep))+1}
+function quickAdd(){
+ const sid=+$("qa_s").value;if(!sid){tg.showAlert("Avval serial yarating");return}
+ return uploadMany(sid,{inp:$("qa_f"),btn:$("qa_b"),list:$("qa_list"),start:+$("qa_ep").value||1,lang:$("qa_l").value,kind:"raw"})}
+async function uploadMany(sid,o){
+ o=o||{};
+ const inp=o.inp||$("up_f_"+sid),btn=o.btn||$("up_b_"+sid),list=o.list||$("up_list_"+sid);
+ const files=[...inp.files].sort((a,b)=>Sched.naturalCompare(a.name,b.name));
+ const start=o.start||+$("up_ep_"+sid).value||1,lang=o.lang||$("up_l_"+sid).value,kind=o.kind||$("up_k_"+sid).value;
+ if(!files.length){tg.showAlert("Video fayl(lar)ni tanlang");return}
+ const guess=files.length===1?[{name:files[0].name,ep:start,source:"seq"}]:Sched.guessEpisodes(files.map(f=>f.name),start);
+ const ser=(admData.series||[]).find(x=>x.id==sid)||{episodes:[]};
+ const exist=guess.filter(g=>ser.episodes.some(e=>e.ep==g.ep&&e.lang==lang)).map(g=>g.ep);
+ const msg=`${guess.length} ta video yuklanadi:\n`+guess.map(g=>`${g.ep}-qism ← ${g.name}`).join("\n")+(exist.length?`\n\n⚠️ Mavjud qism almashtiriladi: ${exist.join(", ")}`:"")+"\n\nDavom etamizmi?";
+ if(guess.length>1||exist.length){if(!confirm(msg))return}
+ btn.disabled=true;
+ list.innerHTML=guess.map((g,i)=>`<div id="uq_${sid}_${i}">${esc(g.name)} → <b>${g.ep}</b>-qism: <span>⏳ navbat</span></div>`).join("");
+ const setS=i=>txt=>{const e=document.querySelector(`#uq_${sid}_${i} span`);if(e)e.textContent=txt};
+ const res=await Sched.runPool(guess,2,async(g,i)=>{
+  const fi=files[i],st=setS(i);
+  const {up,key}=await chunkUpload(fi,sid,st);
+  st("⏳ navbatga qo'yilmoqda...");
+  const r=await apiRaw("admin/upload/finish",{up,series:sid,ep:g.ep,lang,kind,total:fi.size});
+  try{localStorage.removeItem(key)}catch(e){}
+  st(`✅ navbatda (${r.queued})`);return r;
+ });
+ res.forEach((r,i)=>{if(!r.ok)setS(i)("❌ "+r.error.message)});
+ const bad=res.filter(r=>!r.ok).length;
+ btn.disabled=false;
+ tg.showAlert(bad?`⚠️ ${res.length-bad} ta yuklandi, ${bad} tasi xato. Xato bo'lganlarni qayta tanlab bosing — davom etadi.`:`✅ ${res.length} ta video yuklandi va navbatga qo'yildi. Tayyor bo'lgach botdan xabar keladi.`);
+ if(!bad)setTimeout(admin,1500);
+}
+
+/* ===== Admin qo'shimchalari: navbat monitori + reklama joylari ===== */
+let qT=0;
+async function pollQueue(){
+ const el=$("qmon");if(!el){clearInterval(qT);return}
+ try{const q=await api("admin/queue");
+  el.innerHTML=`<b>⚙️ Navbat</b> <small class="mut">(${q.workers} ta ishchi bir vaqtda)</small><br>Kutmoqda: <b>${q.queued}</b> · Ishlayapti: <b>${q.running.length}</b> · Tayyor: <b class="ok">${q.done}</b> · Xato: <b class="bad">${q.failed}</b>`+
+   q.running.map(r=>`<div>▶️ ${esc(r.label)} — ${esc(r.stage)} (${r.seconds}s)</div>`).join("")+
+   q.recent.slice(0,5).map(r=>`<div>${r.ok?"✅":"❌"} ${esc(r.label)} ${r.seconds}s${r.ok?"":" — "+esc(r.error)}</div>`).join("")}catch(e){}
+}
+const AD_TEMPLATE=[
+ {id:"pre1",position:"pre",network:"video",file:"sponsor1",required:true,skip_after:5,link:"",title:"Boshida (sponsor video)"},
+ {id:"mid1",position:"mid",network:"adsgram",block_id:"BLOCK_ID",every_sec:600,required:false},
+ {id:"post1",position:"post",network:"html",html:"<div style='color:#fff;padding:20px'>Reklama kodi</div>",skip_after:5},
+ {id:"pause1",position:"pause",network:"image",src:"https://example.com/banner.jpg",link:"https://example.com",after_sec:5},
+ {id:"home1",position:"banner",network:"image",src:"https://example.com/banner.jpg",link:"https://example.com"},
+ {id:"list1",position:"list",network:"image",src:"https://example.com/banner2.jpg",link:"https://example.com"},
+ {id:"detail1",position:"detail",network:"image",src:"https://example.com/banner3.jpg",link:"https://example.com"}];
+async function loadAds(){
+ try{const d=await api("admin/ads");
+  let pretty=d.raw;try{pretty=JSON.stringify(JSON.parse(d.raw),null,1)}catch(e){}
+  $("adj").value=pretty;
+  $("adf").innerHTML=d.files.length?d.files.map(f=>`<div><code>${esc(f.file)}</code> · ${f.duration}s · ${f.mb} MB <button class="db" onclick="delAdFile('${esc(f.file)}')">✕</button></div>`).join(""):"<small class='mut'>Sponsor video yo'q</small>"}catch(e){}
+}
+async function saveAds(force){
+ try{const r=await apiRaw("admin/ads",{raw:$("adj").value,force:!!force});
+  $("adm").innerHTML=r.ok?`✅ Saqlandi: ${r.saved} ta joy`+(r.errors.length?`<br>⚠️ ${r.errors.map(esc).join("<br>")}`:""):`❌ ${r.errors.map(esc).join("<br>")}<br><button class="db" onclick="saveAds(true)">Baribir saqlash (to'g'rilarini)</button>`;
+  if(r.ok)loadAds()}catch(e){$("adm").textContent="❌ "+e.message}
+}
+async function uploadAdVideo(){
+ const fi=$("adu").files[0];if(!fi)return;const st=$("adm");
+ try{const {up,key}=await chunkUpload(fi,"ad",x=>st.textContent=x);
+  st.textContent="⏳ tayyorlanmoqda (faststart)...";
+  const r=await apiRaw("admin/upload/finish",{up,kind:"ad",file:Sched.slug(fi.name),total:fi.size});
+  try{localStorage.removeItem(key)}catch(e){}
+  st.innerHTML=`✅ Yuklandi: <code>${esc(r.file)}</code> (${Math.round(r.duration)}s). Slotda "file":"${esc(r.file)}" deb yozing.`;loadAds()}
+ catch(e){st.textContent="❌ "+e.message}
+}
+async function delAdFile(f){if(!confirm("Sponsor video o'chirilsinmi?"))return;try{await api("admin/ads/file/"+f,null,"DELETE");loadAds()}catch(e){}}
+function adminExtras(){
+ $("v").insertAdjacentHTML("afterbegin",`<div class="pad"><div class="card qm" id="qmon">⚙️ Navbat yuklanmoqda...</div>
+  <div class="card"><b>📣 Reklama joylari</b>
+   <small class="mut">Joy turlari: pre (boshida) · mid (o'rtasida: at_sec yoki every_sec) · post (oxirida) · pause · banner (bosh sahifa tepasi) · list (katalog orasida) · detail (serial sahifasi).
+   Tarmoq: video (o'z sponsor videongiz — server majburlaydi), adsgram, html (reklama kodi), image. "required":true — ko'rsatilmaguncha video ochilmaydi.</small>
+   <textarea id="adj" rows="12" spellcheck="false" placeholder="[]"></textarea>
+   <div class="row"><button onclick="$('adj').value=JSON.stringify(AD_TEMPLATE,null,1)">Namuna</button><button class="gb" onclick="saveAds()">💾 Saqlash</button></div>
+   <div class="qm" id="adm"></div>
+   <b>🎞 Sponsor videolar</b><div class="qm" id="adf"></div>
+   <input id="adu" type="file" accept="video/*"><button class="gb" onclick="uploadAdVideo()">⬆️ Sponsor video yuklash</button>
+  </div></div>`);
+ loadAds();pollQueue();clearInterval(qT);qT=setInterval(pollQueue,4000);
+}
+async function saveBackupCh(){try{await api("admin/setting",{key:"backup_channel_id",value:$("a_bkch").value.trim()});tg.showAlert("✅ Saqlandi");admin()}catch(e){tg.showAlert(t("err"))}}
+async function runBackup(){try{await api("admin/backup",{});tg.showAlert("✅ Backup yuborildi")}catch(e){tg.showAlert("❌ Backup xatosi")}}
+async function addCat(){try{await api("admin/category",{name_uz:$("c_uz").value,name_ru:$("c_ru").value});admin()}catch(e){tg.showAlert(t("err"))}}
+async function delCat(id){try{await api(`admin/category/${id}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
+async function grantAdm(ok){try{await api("admin/grant",{user_id:+$("p_id").value,days:ok?+$("p_d").value:0});tg.showAlert("✅ OK");admin()}catch(e){tg.showAlert(t("err"))}}
+async function addSer(){try{await api("admin/series",{title_uz:$("s_uz").value,title_ru:$("s_ru").value,category:$("s_cat").value,genre:$("s_gn").value,total_eps:+$("s_ep").value,desc_uz:$("s_duz").value,desc_ru:$("s_dru").value});tg.showAlert("✅ Qo'shildi");admin()}catch(e){tg.showAlert(t("err"))}}
+async function saveSer(id){try{await api(`admin/series/${id}/update`,{title_uz:$("se_uz_"+id).value,title_ru:$("se_ru_"+id).value,category:$("se_cat_"+id).value,genre:$("se_gn_"+id).value,total_eps:+$("se_ep_"+id).value,desc_uz:$("se_duz_"+id).value,desc_ru:$("se_dru_"+id).value});tg.showAlert("✅ Saqlandi");admin()}catch(e){tg.showAlert(t("err"))}}
+async function delSer(id){if(!confirm("Serial va barcha qismlar o'chirilsinmi?"))return;try{await api(`admin/series/${id}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
+async function delEp(eid){if(!confirm("Qism o'chirilsinmi?"))return;try{await api(`admin/episode/${eid}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
+function uploadPoster(id,inp){
+ const f=inp.files&&inp.files[0];if(!f)return;
+ const rd=new FileReader();
+ rd.onload=async()=>{try{await api(`admin/poster/${id}`,{data:rd.result});tg.showAlert("✅ Rasm saqlandi");admin()}catch(e){tg.showAlert("❌ Rasm yuklanmadi")}};
+ rd.readAsDataURL(f);
+}
+async function delPoster(id){try{await api(`admin/poster/${id}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
+async function doneReq(id){try{await api("admin/request_done",{id});admin()}catch(e){tg.showAlert(t("err"))}}
+
+(async()=>{labels();if(!tg.initData){$("v").innerHTML=`<div class="pad"><div class="card"><b>📱 Telegram Mini App</b><p class="mut">Bu sahifa Telegram bot ichidagi tugma orqali ochilishi kerak.</p></div></div>`;return}try{cfg=await api("config");me=await api("me");if(me.admin===true)$("n3").style.display="block"}catch(e){}await home();const dId=new URLSearchParams(location.search).get("dub");if(dId)playDub(+dId)})();
+</script>
+</body></html>

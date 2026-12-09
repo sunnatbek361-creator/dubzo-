@@ -1,0 +1,13 @@
+aiogram>=3.13
+fastapi>=0.115
+uvicorn>=0.30
+starlette>=0.40
+faster-whisper>=1.0
+edge-tts>=6.1
+deep-translator>=1.11
+librosa>=0.10
+pydub>=0.25
+numpy
+# ixtiyoriy (fon musiqasini ajratish, og'ir): demucs
+aiohttp>=3.9          # TTS provayderlari va cloud_dub (avval requirements.txt'da yo'q edi)
+# ixtiyoriy: Gapiring (mahalliy Gapi TTS) -> requirements-gapiring.txt

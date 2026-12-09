@@ -1,0 +1,426 @@
+"""Gemini bilan professional tarjima: 1-kalit = TARJIMON (qoralama + personaj jinsi), 2-kalit = MUHARRIR (ikkinchi o'tish).
+
+Manba (rasmiy hujjat): POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent,
+sarlavha `x-goog-api-key`, tana: systemInstruction, contents[].parts[].text, generationConfig.responseMimeType=application/json.
+Model nomlari tez o'zgaradi: GEMINI_MODELS (vergul bilan) sozlanadi; model topilmasa (404) keyingisiga o'tadi.
+
+Kalit siyosati: 1-kalit limiti tugasa 2-kalitga O'TILMAYDI (limitni aylanib o'tish bo'lardi) — tarjima keyingi dvigatelga
+(Groq...) o'tadi. Muharrir xato qilsa qoralama ishlatiladi (tarjima to'xtamaydi).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+from typing import Callable
+
+from tts.errors import AuthError, InvalidRequestError, QuotaExceededError, RateLimitError, TransientError, TTSError
+from tts.http import AiohttpTransport
+from tts.redact import Secret, scrub
+
+log = logging.getLogger("geminitr")
+BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_MODELS = ("gemini-pro-latest", "gemini-2.5-pro", "gemini-flash-latest", "gemini-3.5-flash", "gemini-2.5-flash")
+SAFETY = [{"category": c, "threshold": "BLOCK_ONLY_HIGH"} for c in (
+    "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+    "HARM_CATEGORY_DANGEROUS_CONTENT")]
+CHUNK = 40
+Result = list  # [(matn, 'male'|'female'|None, 'M1'|None)]
+
+
+class ModelMissing(TTSError):
+    """404: model nomi yo'q/o'chirilgan."""
+
+
+class Blocked(TTSError):
+    """Xavfsizlik filtri javobni to'sdi."""
+
+
+def extract_text(data: dict) -> str:
+    """Javobdan matn (fikrlash qismlarisiz). Bloklangan/bo'sh bo'lsa xato."""
+    fb = (data.get("promptFeedback") or {}).get("blockReason")
+    if fb:
+        raise Blocked(f"so'rov bloklandi: {fb}")
+    cands = data.get("candidates") or []
+    if not cands:
+        raise TransientError("Gemini: javobda candidates yo'q")
+    c = cands[0]
+    parts = (c.get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    fin = c.get("finishReason", "")
+    if not text.strip():
+        if fin in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
+            raise Blocked(f"javob bloklandi: {fin}")
+        raise TransientError(f"Gemini: bo'sh javob ({fin or '?'})")
+    if fin == "MAX_TOKENS":
+        raise TransientError("Gemini: javob uzilib qoldi (MAX_TOKENS)")
+    return text
+
+
+def parse_json(text: str):
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    return json.loads(t)
+
+
+class GeminiClient:
+    def __init__(self, key: Secret, models: list[str], transport, sleep=asyncio.sleep, retries: int = 2,
+                 timeout: float = 90.0, gate=None):
+        self.key, self.models, self.transport = key, models or list(DEFAULT_MODELS), transport
+        self.gate = gate           # parallel ishlar orasida UMUMIY cheklov (thread-xavfsiz)
+        self._sleep, self.retries, self.timeout = sleep, retries, timeout
+        self.used_model = ""
+
+    def _classify(self, r) -> TTSError:
+        low = r.text(400).lower()
+        st = r.status
+        if st == 404 or ("not found" in low and "model" in low):
+            return ModelMissing(f"model topilmadi (HTTP {st})")
+        if st == 429:
+            if "quota" in low and ("per day" in low or "daily" in low or "billing" in low):
+                return QuotaExceededError("Gemini: kunlik/hisob limiti tugadi")
+            return RateLimitError("Gemini 429", r.retry_after() or 8.0)
+        if st in (401, 403) or (st == 400 and ("api key" in low or "api_key" in low)):
+            return AuthError(f"Gemini kalit/ruxsat xatosi (HTTP {st})")
+        if st == 400:
+            return InvalidRequestError(f"Gemini 400: {low[:160]}")
+        if st >= 500:
+            return TransientError(f"Gemini HTTP {st}")
+        return InvalidRequestError(f"Gemini HTTP {st}")
+
+    async def generate_json(self, system: str, user: str, temperature: float = 0.25, parts: list | None = None):
+        """parts: tayyor 'parts' ro'yxati (matn + inline_data audio). Berilmasa — faqat `user` matni."""
+        body = {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": parts if parts is not None else [{"text": user}]}],
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json",
+                                     "maxOutputTokens": 16384},
+                "safetySettings": SAFETY}
+        last: Exception | None = None
+        for model in self.models:
+            for n in range(self.retries + 1):
+                try:
+                    if self.gate:
+                        await self.gate.acquire()
+                    try:
+                        r = await self.transport.request(
+                            "POST", f"{BASE}/{model}:generateContent",
+                            headers={"x-goog-api-key": self.key.reveal(), "Content-Type": "application/json"},
+                            json=body, timeout=self.timeout)
+                    finally:
+                        if self.gate:
+                            self.gate.release()
+                    if r.status != 200:
+                        raise self._classify(r)
+                    out = parse_json(extract_text(r.json()))
+                    self.used_model = model
+                    return out
+                except ModelMissing as e:
+                    last = e
+                    break                                   # keyingi model
+                except (RateLimitError, TransientError) as e:
+                    last = e
+                    if isinstance(e, RateLimitError) and self.gate:
+                        self.gate.penalize(e.retry_after or 8.0)      # barcha parallel ishlar sekinlashadi
+                    if n < self.retries:
+                        wait = e.retry_after if isinstance(e, RateLimitError) and e.retry_after else min(8.0, 0.8 * 2 ** n)
+                        await self._sleep(min(wait, 30.0) * (0.9 + random.random() * 0.2))
+                        continue
+                    break                                   # shu modelda tugadi: keyingi model
+                except ValueError as e:                    # JSON buzuq: bir marta qayta urinadi
+                    last = TransientError(f"Gemini JSON: {e}")
+                    if n < self.retries:
+                        continue
+                    break
+                except QuotaExceededError as e:
+                    last = e                                # kvota HAR BIR MODEL uchun alohida: keyingi model (masalan Pro -> Flash)
+                    break
+                except (AuthError, Blocked, InvalidRequestError):
+                    raise
+        raise last or TransientError("Gemini: model ishlamadi")
+
+
+def _norm_gender(x) -> str | None:
+    s = str(x or "").strip().lower()
+    return "male" if s.startswith("m") else ("female" if s.startswith("f") else None)
+
+
+def parse_translations(parsed, lines: list[dict]) -> Result:
+    items = parsed.get("translations") if isinstance(parsed, dict) else parsed
+    if not isinstance(items, list):
+        raise TransientError("Gemini JSON formati mos emas")
+    by = {}
+    for x in items:
+        if isinstance(x, dict) and "i" in x and "t" in x:
+            spk = str(x.get("spk") or "").strip().upper()
+            by[int(x["i"])] = (str(x["t"]).strip(), _norm_gender(x.get("g")), spk or None)
+    out = [by.get(l["i"], ("", None, None)) for l in lines]
+    if any(not v[0] for v in out):
+        raise TransientError("Gemini: to'liq bo'lmagan tarjima")
+    return out
+
+
+def apply_edits(parsed, lines: list[dict], draft: Result) -> tuple[Result, int]:
+    """Muharrir tuzatishlarini FAQAT xavfsiz bo'lsa qo'llaydi (bo'sh, raqamli yoki juda uzun matn rad etiladi)."""
+    items = parsed.get("edits") if isinstance(parsed, dict) else parsed
+    if not isinstance(items, list):
+        return draft, 0
+    out, n = list(draft), 0
+    pos = {l["i"]: k for k, l in enumerate(lines)}
+    for x in items:
+        try:
+            k = pos[int(x["i"])]
+            t = str(x["t"]).strip()
+        except (KeyError, TypeError, ValueError):
+            continue
+        limit = int(lines[k].get("max_chars", 60) * 1.2) + 2
+        if not t or len(t) > limit or re.search(r"\d", t) or t == out[k][0]:
+            continue
+        out[k] = (t, out[k][1], out[k][2])
+        n += 1
+    return out, n
+
+
+REVIEW_SYSTEM = (
+    "You are the senior native-speaker EDITOR of a film dubbing studio. You get the source lines ('src'), a draft "
+    "translation ('t'), the character id ('spk') and a character budget ('max_chars'). Improve ONLY lines that sound "
+    "unnatural, too literal, bookish, or inconsistent: keep 'sen'/'siz' consistent per pair of characters, keep names and "
+    "terms consistent, keep the emotion and punctuation, spell out every number in words, never use digits, never exceed "
+    "'max_chars', no brackets or stage directions. Do NOT touch lines that are already good. "
+    'Return strict JSON: {"edits": [{"i": <int>, "t": "<improved line>"}]} with only the lines you changed '
+    '(an empty list if nothing needs changes).'
+)
+
+
+BRIEF_SYSTEM = (
+    "You are the story editor of a film dubbing studio. Read ALL the lines of one short drama episode (speech-recognition "
+    "output, may contain mistakes) and prepare a translation brief. Return strict JSON: "
+    '{"synopsis": "<2-3 sentences: who, what, mood>", '
+    '"characters": [{"id": "M1|F1|...", "name": "<name if spoken, else role>", "gender": "m|f|?", "role": "<relation/role>"}], '
+    '"register": {"<idA>-<idB>": "sen|siz"}, "glossary": [{"src": "<term/name>", "uz": "<fixed Uzbek rendering>"}], '
+    '"fixes": ["<obvious recognition mistakes and their intended meaning>"]}. '
+    "Names must be written ONE consistent way in Uzbek Latin script. Keep it compact."
+)
+
+
+async def make_brief(translator: "GeminiClient", texts: list[str], limit_chars: int = 14000) -> dict | None:
+    """Butun epizod bo'yicha qisqa 'hikoya xulosasi': personajlar, sen/siz, atamalar. Xato bo'lsa None (tarjima to'xtamaydi)."""
+    if len(texts) < 6:
+        return None
+    joined, n = [], 0
+    for i, t in enumerate(texts):
+        row = f"{i}: {t}"
+        n += len(row) + 1
+        if n > limit_chars:
+            break
+        joined.append(row)
+    try:
+        b = await translator.generate_json(BRIEF_SYSTEM, "\n".join(joined), 0.2)
+        return b if isinstance(b, dict) else None
+    except Exception as e:
+        log.warning("Gemini xulosa (brief) ishlamadi, davom etamiz: %s", scrub(f"{type(e).__name__}: {e}")[:150])
+        return None
+
+
+async def translate_all(texts: list[str], target: str, slots, hints, budgets, *, system_prompt: str,
+                        char_budget: Callable[[float], int], translator: GeminiClient,
+                        reviewer: GeminiClient | None = None) -> tuple[Result, dict]:
+    """Barcha satrlar: tarjimon -> (ixtiyoriy) muharrir. Qaytaradi: (natija, {'model','edits','reviewed'})."""
+    out: Result = []
+    info = {"model": "", "edits": 0, "reviewed": False, "brief": False}
+    brief = await make_brief(translator, texts)
+    info["brief"] = brief is not None
+    for start in range(0, len(texts), CHUNK):
+        end = min(start + CHUNK, len(texts))
+        lines = []
+        for j, idx in enumerate(range(start, end)):
+            item = {"i": j, "sec": round(slots[idx], 1) if slots else 3.0,
+                    "max_chars": char_budget(budgets[idx] if budgets else (slots[idx] if slots else 3.0)),
+                    "text": texts[idx]}
+            if hints:
+                ag, hz, _, _ = hints[idx]
+                item["ag"] = "m" if ag == "male" else ("f" if ag == "female" else "?")
+                if hz:
+                    item["hz"] = round(hz)
+            lines.append(item)
+        user: dict = {"lines": lines}
+        if brief:
+            user["brief"] = brief          # butun epizod konteksti: ismlar, sen/siz, atamalar barcha bo'laklarda bir xil
+        if out:
+            user["prev"] = [o[0] for o in out[-4:]]
+        draft = None
+        for attempt in range(2):                       # javob to'liq bo'lmasa bir marta qayta so'raymiz
+            parsed = await translator.generate_json(system_prompt, json.dumps(user, ensure_ascii=False))
+            try:
+                draft = parse_translations(parsed, lines)
+                break
+            except TransientError:
+                if attempt:
+                    raise
+        info["model"] = translator.used_model
+        if reviewer is not None:
+            rev_lines = [{"i": l["i"], "src": l["text"], "t": d[0], "spk": d[2] or "", "max_chars": l["max_chars"]}
+                         for l, d in zip(lines, draft)]
+            try:
+                rp = await reviewer.generate_json(REVIEW_SYSTEM, json.dumps({"lines": rev_lines, **({"brief": brief} if brief else {})}, ensure_ascii=False), 0.2)
+                draft, n = apply_edits(rp, lines, draft)
+                info["edits"] += n
+                info["reviewed"] = True
+            except Exception as e:                      # muharrir xatosi tarjimani to'xtatmaydi
+                log.warning("Gemini muharrir ishlamadi (qoralama qoldi): %s", scrub(f"{type(e).__name__}: {e}")[:150])
+        out.extend(draft)
+    return out, info
+
+
+_GATES: dict[str, "Gate"] = {}
+
+
+def _gate_for(key: Secret, env_get) -> "Gate":
+    from tts.gate import Gate
+    import hashlib
+    k = hashlib.sha1(key.reveal().encode()).hexdigest()
+    try:
+        n = max(1, int(float(env_get("gemini_max_concurrency") or 3)))
+    except ValueError:
+        n = 3
+    g = _GATES.get(k)
+    if g is None or g.max != n:
+        g = _GATES[k] = Gate(n, 0.05)
+    return g
+
+
+def run(texts, target, slots, hints, budgets, *, env_get: Callable[[str], str], system_prompt: str,
+        char_budget: Callable[[float], int], transport=None, secret_get: Callable[[str], str] | None = None) -> tuple[Result, dict]:
+    """Sinxron kirish nuqtasi (cloud_dub oqimi threadda ishlaydi). Kalitlar FAQAT muhitdan."""
+    import os
+    get = secret_get or (lambda n: os.environ.get(n, ""))
+    k1, k2 = Secret(get("GEMINI_API_KEY_1")), Secret(get("GEMINI_API_KEY_2"))
+    if not k1:
+        raise RuntimeError("Gemini: GEMINI_API_KEY_1 yo'q")
+    models = [m.strip() for m in (env_get("gemini_models") or "").replace(";", ",").split(",") if m.strip()] or list(DEFAULT_MODELS)
+    review = (env_get("gemini_review") or "1").lower() not in ("0", "off", "false", "no")
+
+    async def go():
+        tr = transport or AiohttpTransport()
+        try:
+            t = GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get))
+            r = (GeminiClient(k2, models, tr, gate=_gate_for(k2, env_get))
+                 if (k2 and review and k2.reveal() != k1.reveal()) else None)
+            return await translate_all(texts, target, slots, hints, budgets, system_prompt=system_prompt,
+                                       char_budget=char_budget, translator=t, reviewer=r)
+        finally:
+            await tr.aclose()
+    return asyncio.run(go())
+
+
+# ---------- Ovoz toifasini (erkakcha/ayolcha — TAXMINIY) audio bo'yicha aniqlash ----------
+VOICE_SYSTEM = (
+    "You listen to short audio clips of different speakers from a drama. For each speaker label decide the PERCEIVED "
+    "voice type from the SOUND of the voice only (pitch, timbre) — ignore the words and any background music. "
+    "This is an approximate classification of how the voice sounds, not a statement about the person. "
+    "Answer male for a typically low/adult-male-sounding voice, female for a typically higher/female-sounding voice "
+    "(boys/girls follow how they sound), unknown if you cannot tell. "
+    'Return ONLY JSON: {"<label>": {"g": "male"|"female"|"unknown", "c": 0.0-1.0}, ...} with every label given.')
+
+
+CLIP_SYSTEM = (
+    "You listen to many SHORT, INDEPENDENT audio clips from a drama (each clip is a different recording, possibly a different "
+    "person). For EACH clip label decide the perceived voice type from the SOUND only (pitch, timbre, resonance) — ignore the "
+    "words, music and noise. Approximate classification of how the voice sounds, not a statement about a person. "
+    "male = typically low/adult-male-sounding; female = typically higher/female-sounding (boys/girls follow how they sound); "
+    "unknown if there is no clear single speaking voice. "
+    'Return ONLY JSON: {"<label>": {"g": "male"|"female"|"unknown", "c": 0.0-1.0}, ...} with every label given.')
+DEFAULT_VOICE_MODELS = ("gemini-flash-latest", "gemini-2.5-flash", "gemini-pro-latest", "gemini-2.5-pro")
+
+
+def parse_voice_verdicts(parsed, labels: list[str]) -> dict[str, tuple[str, float]]:
+    """{label: (gender, confidence)} — faqat aniq 'male'/'female' qaytadi."""
+    out: dict[str, tuple[str, float]] = {}
+    if not isinstance(parsed, dict):
+        return out
+    for lab in labels:
+        v = parsed.get(lab)
+        if not isinstance(v, dict):
+            continue
+        g = str(v.get("g", "")).strip().lower()
+        try:
+            c = float(v.get("c", 0))
+        except (TypeError, ValueError):
+            continue
+        if g in ("male", "female") and 0.0 <= c <= 1.0:
+            out[lab] = (g, c)
+    return out
+
+
+async def classify_voices(client: "GeminiClient", clips: dict[str, list[bytes]]) -> dict[str, tuple[str, float]]:
+    import base64
+    parts: list[dict] = [{"text": "Classify each speaker below."}]
+    for lab, blobs in clips.items():
+        for i, wav in enumerate(blobs):
+            parts.append({"text": f"Speaker {lab}, clip {i + 1}:"})
+            parts.append({"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}})
+    parsed = await client.generate_json(VOICE_SYSTEM, "", 0.0, parts=parts)
+    return parse_voice_verdicts(parsed, list(clips))
+
+
+def voice_gender_run(clips: dict[str, list[bytes]], *, env_get: Callable[[str], str], transport=None,
+                     secret_get: Callable[[str], str] | None = None) -> dict[str, tuple[str, float]]:
+    """Sinxron kirish nuqtasi. Kalit: GEMINI_API_KEY_1 (limit tugasa 2-kalitga O'TILMAYDI)."""
+    import os
+    get = secret_get or (lambda n: os.environ.get(n, ""))
+    k1 = Secret(get("GEMINI_API_KEY_1"))
+    if not k1 or not clips:
+        return {}
+    models = [m.strip() for m in (env_get("gemini_models") or "").replace(";", ",").split(",") if m.strip()] or list(DEFAULT_MODELS)
+
+    async def go():
+        tr = transport or AiohttpTransport()
+        try:
+            return await classify_voices(GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=120.0), clips)
+        finally:
+            await tr.aclose()
+    return asyncio.run(go())
+
+
+async def classify_clips(client: "GeminiClient", clips: dict[str, bytes], batch: int = 20) -> dict[str, tuple[str, float]]:
+    """Har bir qisqa bo'lak (alohida yorliq) uchun ovoz toifasi. Bir qism so'rov xato bersa, olingan natijalar qoladi."""
+    import base64
+    labels = list(clips)
+    out: dict[str, tuple[str, float]] = {}
+    first_err: Exception | None = None
+    for i in range(0, len(labels), batch):
+        part = labels[i:i + batch]
+        parts: list[dict] = [{"text": "Classify each clip below."}]
+        for lab in part:
+            parts.append({"text": f"Clip {lab}:"})
+            parts.append({"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(clips[lab]).decode()}})
+        try:
+            out.update(parse_voice_verdicts(await client.generate_json(CLIP_SYSTEM, "", 0.0, parts=parts), part))
+        except Exception as e:           # kvota/tarmoq: qolgan bo'laklarni urinmaymiz, borini qaytaramiz
+            first_err = first_err or e
+            break
+    if not out and first_err:
+        raise first_err
+    return out
+
+
+def segment_gender_run(clips: dict[str, bytes], *, env_get: Callable[[str], str], transport=None,
+                       secret_get: Callable[[str], str] | None = None) -> dict[str, tuple[str, float]]:
+    """Sinxron kirish: bo'laklar bo'yicha ovoz tekshiruvi. Kalit: GEMINI_API_KEY_1 (limit tugasa 2-kalitga O'TILMAYDI).
+    Audio tasnifi oson vazifa — arzon Flash modellar birinchi (kvotani tarjimaga qoldiramiz)."""
+    import os
+    get = secret_get or (lambda n: os.environ.get(n, ""))
+    k1 = Secret(get("GEMINI_API_KEY_1"))
+    if not k1 or not clips:
+        return {}
+    models = [m.strip() for m in (env_get("gemini_voice_models") or "").replace(";", ",").split(",") if m.strip()] \
+        or list(DEFAULT_VOICE_MODELS)
+
+    async def go():
+        tr = transport or AiohttpTransport()
+        try:
+            return await classify_clips(GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=120.0), clips)
+        finally:
+            await tr.aclose()
+    return asyncio.run(go())

@@ -1,0 +1,6 @@
+.env
+*.db
+storage/
+tts_cache/
+__pycache__/
+*.pyc
