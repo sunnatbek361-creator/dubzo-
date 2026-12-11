@@ -54,3 +54,4 @@
 - 👑 Faqat-Premium qismlar: `/vip <serial> <qism|all> <on|off>`; Mini ilovada 👑 belgisi; server obuna/reklama bilan o'tkazmaydi.
 - Karta orqali to'lov: `/card <raqam> | <ega>`, `/cardprice <reja> <so'm>`; mini ilova → Premium → 💳; foydalanuvchi chekni botga yuboradi, adminlarga ✅/❌ tugmali xabar boradi (bir marta hal qilinadi), tasdiqlansa Premium yoqiladi. `/payments` — kutilayotganlar.
 - VoiceLab tekshiruvi: saqlangan kalit matnidagi nuqsonlar ('...', bo'sh joy, tirnoq, qisqa) serverga yuborishdan oldin aniq aytiladi.
+- /gemini kalitlarni bazadan (/importkeys) ham o'qiydi (avval faqat muhitdan o'qib 'kiritilmagan' deb xato aytardi).

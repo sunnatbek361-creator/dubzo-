@@ -858,12 +858,11 @@ def _mb(n: float) -> str:
 @router.message(Command("gemini"))
 async def gemini_cmd(m: Message):
     """Gemini kalitlarini tekshiradi (kalit ko'rsatilmaydi): holat, mavjud modellar, sinov so'rovi."""
-    import os
     import geminitr
     from tts.redact import Secret
     lines = []
     for i in (1, 2):
-        v = os.environ.get(f"GEMINI_API_KEY_{i}", "")
+        v = cfg.secret(f"GEMINI_API_KEY_{i}") or ""
         if not v:
             lines.append(f"Kalit {i}: kiritilmagan")
             continue
