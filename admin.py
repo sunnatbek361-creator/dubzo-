@@ -71,7 +71,7 @@ HELP = """🛠 Admin buyruqlari
 /set dub_langs uz — foydalanuvchi dublyaj tillari (uz yoki uz,ru)
 
 /newseries, /series, /delseries ID, /delepisode ID
-/backup, /restore (zaxira .db ni tiklash), /restorevideos, /disk, /compress, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
+/backup, /restore (zaxira .db ni tiklash), /restorevideos, /disk, /compress, /gemini, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
 
 
 def _panel_kb() -> InlineKeyboardMarkup:
@@ -853,6 +853,23 @@ _admin_tasks: set = set()
 
 def _mb(n: float) -> str:
     return f"{n / 1e6:.0f} MB"
+
+
+@router.message(Command("gemini"))
+async def gemini_cmd(m: Message):
+    """Gemini kalitlarini tekshiradi (kalit ko'rsatilmaydi): holat, mavjud modellar, sinov so'rovi."""
+    import os
+    import geminitr
+    from tts.redact import Secret
+    lines = []
+    for i in (1, 2):
+        v = os.environ.get(f"GEMINI_API_KEY_{i}", "")
+        if not v:
+            lines.append(f"Kalit {i}: kiritilmagan")
+            continue
+        fmt = "AQ." if v.startswith("AQ.") else "AIza" if v.startswith("AIza") else "?"
+        lines.append(f"Kalit {i} ({fmt}…, {len(v)} belgi): " + await geminitr.diagnose(Secret(v)))
+    await m.answer("\n\n".join(lines))
 
 
 @router.message(Command("disk"))

@@ -45,7 +45,7 @@
 ## v5.4
 - Reply-klaviaturadagi "📱 Dubzo ilovasi" tugmasi olib tashlandi (ilova menyu tugmasi va xush kelibsiz xabaridagi inline tugma orqali ochiladi).
 - Groq JSON xatosi (400 "Failed to validate JSON") bardoshli qilindi: `reasoning_effort=low`, `failed_generation` dan JSON olish, `response_format`siz qayta urinish; bo'lak 40→25. Qisqartirish ishlagani uchun dublyaj ovozi oldin/keyin kelishi kamayadi.
-- Gemini kaliti `AIza…` (AI Studio) formatida bo'lmasa, 404 xatosiga aniq tushuntirish qo'shildi.
+- Gemini: `AQ.` kalit — Google'ning yangi rasmiy formati (to'g'ri). Barcha sozlangan modellar 404 bersa, `ListModels` orqali kalit ko'ra oladigan modellar avtomatik topiladi va ishlatiladi; 404 matni xabarga qo'shiladi. Yangi `/gemini` buyrug'i kalitlarni tekshiradi (kalit ko'rsatilmaydi).
 - Sponsor video yuklash: disk joyi tekshiruvi (507 + aniq xabar), og'ir tayyorlash fonda, Adsgram 90 s timeout.
 - Mini ilova: tez bosishda/yopishda eski `play` zanjiri pleyerni qayta ochmaydi (qism tanlash tugmalari "qotib qolishi" tuzatildi).
 - Joy tejash: yangi qism/dublyaj/reklama videolari 720p CRF27 gacha siqiladi (`store_compress`, standart yoqilgan); `/compress` (mavjudlarini fonda siqish), `/disk` (Volume holati).
@@ -53,3 +53,4 @@
 - Zaxira kanaldan avtomatik tiklash (`library.restore_missing`): ishga tushganda va `/restorevideos`. Adashmaslik: bir xil file_id takrorlansa o'tkaziladi, davomiylik mos kelmasa o'chiriladi. Kanaldagi har xabar `🆔 DZ-s<serial>-e<qism>-<til>` yorlig'iga ega.
 - 👑 Faqat-Premium qismlar: `/vip <serial> <qism|all> <on|off>`; Mini ilovada 👑 belgisi; server obuna/reklama bilan o'tkazmaydi.
 - Karta orqali to'lov: `/card <raqam> | <ega>`, `/cardprice <reja> <so'm>`; mini ilova → Premium → 💳; foydalanuvchi chekni botga yuboradi, adminlarga ✅/❌ tugmali xabar boradi (bir marta hal qilinadi), tasdiqlansa Premium yoqiladi. `/payments` — kutilayotganlar.
+- VoiceLab tekshiruvi: saqlangan kalit matnidagi nuqsonlar ('...', bo'sh joy, tirnoq, qisqa) serverga yuborishdan oldin aniq aytiladi.

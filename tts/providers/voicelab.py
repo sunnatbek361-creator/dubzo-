@@ -23,6 +23,23 @@ from .base import TTSProvider, split_text
 BUILTIN = "gulnoza"
 
 
+def key_problem(k: str) -> str:
+    """Kalit matnida ko'zga tashlanadigan nuqson bo'lsa sababini qaytaradi (qiymatning o'zini emas)."""
+    if not k:
+        return "bo'sh"
+    if "..." in k or "…" in k:
+        return "ichida '...' bor (shablon/qisqartirilgan qiymat saqlangan)"
+    if any(ch.isspace() for ch in k):
+        return "ichida bo'sh joy/yangi qator bor"
+    if k[0] in "\"'`" or k[-1] in "\"'`":
+        return "tirnoq belgisi bilan saqlangan"
+    if len(k) < 16:
+        return f"juda qisqa ({len(k)} belgi)"
+    if not k.isascii():
+        return "ASCII bo'lmagan belgilar bor"
+    return ""
+
+
 class VoiceLabProvider(TTSProvider):
     name = "voicelab"
     family = "voicelab"
@@ -117,6 +134,10 @@ class VoiceLabProvider(TTSProvider):
         """Haqiqiy tekshiruv (5 belgilik "Salom" — deyarli bepul): kalit + balans + tarmoq + audio yuklab olish,
         har bosqich alohida aytiladi (shunda "aloqa yo'q" sababi aniq ko'rinadi)."""
         host = urlparse(self.cfg.base_url).netloc or self.cfg.base_url
+        bad = key_problem(self.cfg.key.reveal())
+        if bad:      # serverga yubormasdan, kalit matnining o'zi buzuqligini aniq aytamiz (kalit ko'rsatilmaydi)
+            return {"ok": False, "detail": f"saqlangan kalit matni noto'g'ri: {bad}. Panel (space.aisha.group → API keys) dan "
+                                           "kalitni to'liq nusxalab /importkeys bilan qayta kiriting"}
         form = {"transcript": "Salom", "language": "uz", "speed": "1.00", "model": "Gulnoza", "mood": self.cfg.mood}
         try:
             r = await transport.request("POST", f"{self.cfg.base_url}/api/v1/tts/post/", headers=self._headers(),

@@ -65,6 +65,39 @@ def parse_json(text: str):
     return json.loads(t)
 
 
+def rank_models(names: list[str]) -> list[str]:
+    """Matnli gemini modellari: 'flash' (tez/arzon) avval, so'ng 'pro'; tts/image/embedding/live/preview-audio chiqarib tashlanadi."""
+    bad = ("tts", "image", "embed", "live", "audio", "robotics", "computer-use", "aqa", "veo", "imagen", "learnlm", "gemma", "customtools")
+    ok = [n for n in names if n.startswith("gemini") and not any(b in n for b in bad)]
+
+    def ver(n: str) -> float:
+        m = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
+        return float(m.group(1)) if m else 0.0
+    return sorted(ok, key=lambda n: (0 if "flash" in n and "lite" not in n else 1 if "pro" in n else 2, -ver(n), n))
+
+
+async def diagnose(key: Secret, transport=None) -> str:
+    """Kalitni tekshiradi (kalit chiqarilmaydi): holat + mavjud modellar + sinov so'rovi."""
+    tr = transport or AiohttpTransport()
+    try:
+        c = GeminiClient(key, [], tr, retries=0, timeout=40.0)
+        try:
+            models = await c.list_models()
+        except TTSError as e:
+            return f"❌ {e}"
+        if not models:
+            return "⚠️ Kalit ishlaydi, lekin generateContent qo'llaydigan model ko'rinmadi (loyihada Generative Language API yoqilmagan bo'lishi mumkin)."
+        c2 = GeminiClient(key, models[:2], tr, retries=0, timeout=40.0)
+        try:
+            out = await c2.generate_json("Reply with JSON {\"ok\": true}", "ping")
+            return f"✅ Ishlayapti. Model: {c2.used_model}. Mavjud: {', '.join(models[:5])}"
+        except TTSError as e:
+            return f"⚠️ Modellar ro'yxati bor ({', '.join(models[:4])}), lekin sinov so'rovi xato: {e}"
+    finally:
+        if transport is None:
+            await tr.aclose()
+
+
 class GeminiClient:
     def __init__(self, key: Secret, models: list[str], transport, sleep=asyncio.sleep, retries: int = 2,
                  timeout: float = 90.0, gate=None):
@@ -72,16 +105,13 @@ class GeminiClient:
         self.gate = gate           # parallel ishlar orasida UMUMIY cheklov (thread-xavfsiz)
         self._sleep, self.retries, self.timeout = sleep, retries, timeout
         self.used_model = ""
-        # Google AI Studio kalitlari "AIza..." bilan boshlanadi. "AQ." (Vertex/Cloud) kalitlari bu manzilda 404 beradi.
-        self.odd_key = bool(key) and not key.reveal().startswith("AIza")
+        self._discovered = False   # model ro'yxati bir marta avtomatik topiladi
 
     def _classify(self, r) -> TTSError:
         low = r.text(400).lower()
         st = r.status
         if st == 404 or ("not found" in low and "model" in low):
-            hint = (" — kalit AI Studio formatida emas (AIza... bilan boshlanishi kerak): aistudio.google.com/apikey dan oling"
-                    if self.odd_key else "")
-            return ModelMissing(f"model topilmadi (HTTP {st}){hint}")
+            return ModelMissing(f"model topilmadi (HTTP {st}): {low[:140]}")
         if st == 429:
             if "quota" in low and ("per day" in low or "daily" in low or "billing" in low):
                 return QuotaExceededError("Gemini: kunlik/hisob limiti tugadi")
@@ -93,6 +123,16 @@ class GeminiClient:
         if st >= 500:
             return TransientError(f"Gemini HTTP {st}")
         return InvalidRequestError(f"Gemini HTTP {st}")
+
+    async def list_models(self) -> list[str]:
+        """Kalit ko'ra oladigan va generateContent qo'llaydigan modellar (yangilari oldinda)."""
+        r = await self.transport.request("GET", BASE + "?pageSize=200",
+                                         headers={"x-goog-api-key": self.key.reveal()}, timeout=30.0)
+        if r.status != 200:
+            raise self._classify(r)
+        names = [m["name"].split("/", 1)[-1] for m in r.json().get("models", [])
+                 if "generateContent" in (m.get("supportedGenerationMethods") or [])]
+        return rank_models(names)
 
     async def generate_json(self, system: str, user: str, temperature: float = 0.25, parts: list | None = None):
         """parts: tayyor 'parts' ro'yxati (matn + inline_data audio). Berilmasa — faqat `user` matni."""
@@ -142,6 +182,19 @@ class GeminiClient:
                     break
                 except (AuthError, Blocked, InvalidRequestError):
                     raise
+        if isinstance(last, ModelMissing) and not self._discovered:
+            # Sozlangan modellarning hammasi 404: kalit uchun haqiqiy ro'yxatni so'rab, bir marta qayta urinamiz
+            self._discovered = True
+            try:
+                found = await self.list_models()
+            except Exception as e:  # noqa: BLE001
+                logging.warning("Gemini model ro'yxati olinmadi: %s", e)
+                found = []
+            found = [m for m in found if m not in self.models]
+            if found:
+                logging.warning("Gemini: sozlangan modellar yo'q, topilgan modellar ishlatiladi: %s", found[:4])
+                self.models = found[:4]
+                return await self.generate_json(system, user, temperature, parts)
         raise last or TransientError("Gemini: model ishlamadi")
 
 

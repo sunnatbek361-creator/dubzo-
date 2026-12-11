@@ -633,3 +633,38 @@ assert os.path.exists(db.get_episode(1, 1, "uz")["path"])
 assert not os.path.exists(os.path.join(d, "s1", "e004_uz.mp4"))     # noto'g'ri video qoldirilmaydi
 print("OK")
 ''')
+
+
+class GeminiDiscoveryTests(unittest.TestCase):
+    def test_rank_models(self):
+        r = geminitr.rank_models(["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.5-flash-tts",
+                                  "gemini-embedding-001", "gemma-3", "gemini-2.5-flash-image", "gemini-3.5-pro"])
+        self.assertEqual(r, ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.5-pro", "gemini-2.5-pro"])
+
+    def test_all_404_triggers_discovery_once(self):
+        def handler(method, url, headers, body, form):
+            if method == "GET":
+                return HttpResponse(200, json.dumps({"models": [
+                    {"name": "models/gemini-9-flash", "supportedGenerationMethods": ["generateContent"]}]}).encode())
+            if "gemini-9-flash" in url:
+                return ok({"a": 1})
+            return HttpResponse(404, b'{"error":{"message":"models/x is not found"}}')
+        tr = FakeTransport(handler)
+        c = GeminiClient(Secret("AQ.Ab-fake"), ["old-1", "old-2"], tr, sleep=nosleep)
+        out = asyncio.run(c.generate_json("s", "u"))
+        self.assertEqual(out, {"a": 1})
+        self.assertEqual(c.used_model, "gemini-9-flash")
+
+    def test_discovery_failure_keeps_error(self):
+        tr = FakeTransport(lambda method, url, headers, body, form: HttpResponse(404, b'{"error":{"message":"nope"}}'))
+        c = GeminiClient(Secret("AQ.Ab-fake"), ["old-1"], tr, sleep=nosleep)
+        with self.assertRaises(geminitr.ModelMissing):
+            asyncio.run(c.generate_json("s", "u"))
+
+
+class VoiceLabKeyProblemTests(unittest.TestCase):
+    def test_key_problem(self):
+        from tts.providers.voicelab import key_problem
+        for bad in ("", "vlk_...", "abc def ghijklmnopqrstu", '"abcdefghijklmnopqrstuv"', "short", "kalit—ğ" * 4):
+            self.assertTrue(key_problem(bad), bad)
+        self.assertEqual(key_problem("vlk_" + "x" * 30), "")
