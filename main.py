@@ -31,6 +31,7 @@ import tts_bridge
 import tunnel
 from admin import IsAdmin, router as admin_router
 from tts_admin import router as tts_admin_router
+from filters import IsDubMedia
 from i18n import all_langs, t
 
 logging.basicConfig(level=logging.INFO)
@@ -357,7 +358,7 @@ async def ad_go(c: CallbackQuery, state: FSMContext):
 
 
 # ---------- Foydalanuvchi: video dublyaj ----------
-@dp.message(F.video | (F.document & F.document.mime_type.startswith("video/")))
+@dp.message(IsDubMedia(), F.video | (F.document & F.document.mime_type.startswith("video/")))
 async def got_video(m: Message, state: FSMContext):
     lang = L(m.from_user.id)
     if not cfg.dub_allowed(m.from_user.id):

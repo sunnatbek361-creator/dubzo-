@@ -682,3 +682,151 @@ class DiagnoseTests(unittest.TestCase):
         self.assertIn("gemini-3.7-flash: ✅", out)
         self.assertIn("gemini-3.8-flash: ❌", out)
         self.assertIn("/set gemini_models gemini-3.7-flash", out)
+
+
+class SponsorRegisterTests(unittest.TestCase):
+    def test_register_creates_ready_file_and_slot(self):
+        import shutil
+        import sys
+        import subprocess
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg yo'q")
+        code = r'''
+import os, sys, tempfile, subprocess, json
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+d = tempfile.mkdtemp()
+os.environ.update(DB_PATH=":memory:", BOT_TOKEN="1:x", STORAGE_DIR=d)
+src = os.path.join(d, "in.mp4")
+r = subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=2","-f","lavfi","-i","sine=duration=2",
+                    "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-shortest",src])
+assert r.returncode == 0
+import db, sponsor, webvideo, ads, config as cfg
+res = sponsor.register(src, "https://example.com")
+f = os.path.join(d, "ads", res["file"] + ".mp4")
+assert os.path.exists(f) and webvideo.moov_first(f) and abs(webvideo.probe(f)["duration"] - 2) < 0.4
+slots, errs = ads.parse_slots(cfg.get("ad_slots")); assert not errs and slots[0]["file"] == res["file"] and slots[0]["required"]
+assert slots[0]["link"] == "https://example.com"
+try:
+    sponsor.register(os.path.join(d, "nope.mp4")); raise SystemExit("must fail")
+except ValueError: pass
+open(os.path.join(d, "x.mp4"), "wb").write(b"0" * 5000)
+try:
+    sponsor.register(os.path.join(d, "x.mp4")); raise SystemExit("must fail 2")
+except ValueError as e: assert "video emas" in str(e)
+print("OK")
+'''
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, DUBZO_ROOT=root)
+        env.pop("DB_PATH", None)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=90)
+        self.assertIn("OK", r.stdout, r.stdout + r.stderr)
+
+
+class VipFromTests(unittest.TestCase):
+    def test_from_rule_applies_to_new_episodes(self):
+        import subprocess
+        import sys
+        code = r'''
+import os, sys
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"
+import db
+for n in range(1, 6): db.upsert_episode(1, n, "uz", f"p{n}", 0, "", 1.0)
+db.set_premium_from(1, 3)
+assert db.premium_summary(1) == (5, 2)
+db.upsert_episode(1, 6, "uz", "p6", 0, "", 1.0)           # yangi qism avtomatik 👑
+db.upsert_episode(1, 2, "uz", "p2x", 0, "", 1.0)          # eski bepul qism bepul qoladi
+v = {e["ep"]: e["premium_only"] for e in db.episodes_of(1)}
+assert v == {1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 1}, v
+db.set_premium_only(1, None, False)
+db.upsert_episode(1, 7, "uz", "p7", 0, "", 1.0)
+assert db.premium_summary(1) == (7, 0)
+print("OK")
+'''
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, DUBZO_ROOT=root)
+        env.pop("DB_PATH", None)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+        self.assertIn("OK", r.stdout, r.stdout + r.stderr)
+
+
+class TextUtilTests(unittest.TestCase):
+    def test_fill_missing_directions_and_fallback(self):
+        import textutil
+        calls = []
+
+        async def fake(text, target="uz"):
+            calls.append((text, target))
+            return f"[{target}]{text}"
+        orig = textutil.translate
+        textutil.translate = fake
+        try:
+            self.assertEqual(asyncio.run(textutil.fill_missing("", "Привет")), ("[uz]Привет", "Привет"))
+            self.assertEqual(asyncio.run(textutil.fill_missing("Salom", "")), ("Salom", "[ru]Salom"))
+            self.assertEqual(asyncio.run(textutil.fill_missing("a", "b")), ("a", "b"))
+            self.assertEqual(len(calls), 2)
+        finally:
+            textutil.translate = orig
+
+    def test_translate_returns_original_when_everything_fails(self):
+        from tests import stubs
+        stubs.install()
+        import textutil
+        import cloud_dub
+        orig = cloud_dub._google_gtx
+        cloud_dub._google_gtx = lambda t, tl: (_ for _ in ()).throw(OSError("offline"))
+        try:
+            self.assertEqual(asyncio.run(textutil.translate("Hello", "uz")), "Hello")
+        finally:
+            cloud_dub._google_gtx = orig
+
+
+class BackupIndexTests(unittest.TestCase):
+    def test_parse_index_layout_report(self):
+        import subprocess
+        import sys
+        code = r'''
+import os, sys, types, tempfile
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+d = tempfile.mkdtemp()
+os.environ.update(DB_PATH=":memory:", BOT_TOKEN="1:x", STORAGE_DIR=d)
+for name in ("aiogram", "aiogram.exceptions", "runner", "pipeline"):
+    sys.modules[name] = types.ModuleType(name)
+sys.modules["aiogram.exceptions"].TelegramBadRequest = Exception
+sys.modules["runner"].Job = object
+import importlib.util, db, config as cfg
+spec = importlib.util.spec_from_file_location("library", os.path.join(os.environ["DUBZO_ROOT"], "library.py"))
+lib = importlib.util.module_from_spec(spec); spec.loader.exec_module(lib)
+s1 = db.create_series("Sahro xaram qirroli", "", "", 50); s2 = db.create_series("Yoz", "", "", 10)
+series = list(db.list_series())
+P = lib.parse_backup_caption
+assert P("🆔 DZ-s%d-e014-uz\n#s1" % s1, series) == (s1, 14, "uz", "tag")
+assert P("#s2 #e003 #ru", series) == (2, 3, "ru", "hash")
+assert P("Sahro xaram qirroli — 7-qism", series) == (s1, 7, "uz", "title")
+assert P("Sahro xaram qirroli", series) is None                    # qism raqami yo'q: taxmin qilinmaydi
+assert P("Sahro xaram qirroli Yoz 3-qism", series) is None          # ikki serial mos: taxmin qilinmaydi
+assert P("random", series) is None
+# indekslash
+assert lib.index_backup_message(s1, 14, "uz", 100, "FA", 60.0, "tag")[0] == "new"
+assert lib.index_backup_message(s1, 14, "uz", 100, "FA", 60.0, "tag")[0] == "same"
+assert lib.index_backup_message(s1, 15, "uz", 101, "FA", 60.0, "tag")[0] == "conflict"   # file_id boshqa qismda
+assert lib.index_backup_message(99, 1, "uz", 1, "FZ", 1, "tag")[0] == "skip"
+db.upsert_episode(s1, 20, "uz", "x", 0, "", 100.0)
+assert lib.index_backup_message(s1, 20, "uz", 5, "FB", 30.0, "title")[0] == "conflict"    # taxminiy + davomiylik mos emas
+assert lib.index_backup_message(s1, 20, "uz", 5, "FB", 30.0, "tag")[0] == "ok"             # aniq yorliq ishonchli
+# tartibga solish
+old = os.path.join(d, "random_name.mp4"); open(old, "w").write("x")
+db.upsert_episode(s2, 3, "uz", old, 0, "", 1.0)
+r = lib.normalize_layout()
+assert r["moved"] == 1, r
+assert os.path.exists(os.path.join(d, "s%d" % s2, "e003_uz.mp4")) and not os.path.exists(old)
+assert db.get_episode(s2, 3, "uz")["path"].endswith("e003_uz.mp4")
+rep = lib.library_report()
+assert "14☁️" in rep and "3✅" in rep, rep
+print("OK")
+'''
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, DUBZO_ROOT=root)
+        env.pop("DB_PATH", None)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+        self.assertIn("OK", r.stdout, r.stdout + r.stderr)

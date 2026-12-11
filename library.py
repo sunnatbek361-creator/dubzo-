@@ -5,6 +5,7 @@ Har bir video Mini App uchun tayyorlanadi: faststart (davomiylik darrov ma'lum, 
 import asyncio
 import hashlib
 import logging
+import re
 import shutil
 import time
 from pathlib import Path
@@ -73,7 +74,7 @@ async def store_episode(bot, src: str, job: Job):
                 shrunk_tmp = await asyncio.to_thread(pipeline.shrink, str(dest), limit_mb)
                 send_src = shrunk_tmp
             sent = await bot.send_video(
-                backup, _fsinput(send_src), protect_content=True,
+                backup, _fsinput(send_src), protect_content=str(cfg.get("backup_protect", "0")) == "1",
                 caption=episode_tag(job.series_id, job.ep, job.target) + f"\n{s['title_uz']} — {job.ep}-qism")
             msg_id, file_id = sent.message_id, sent.video.file_id
         except Exception as e:
@@ -189,3 +190,90 @@ async def restore_missing(bot) -> dict:
             logging.warning("zaxiradan tiklash xatosi id=%s", r["id"], exc_info=True)
             res["fail"] += 1
     return res
+
+
+_TAG_RE = re.compile(r"DZ-s(\d+)-e(\d+)-([a-z]{2,3})\b")
+_HASH_RE = re.compile(r"#s(\d+)\b.*?#e(\d+)\b.*?#([a-z]{2,3})\b", re.S)
+_EPNUM_RE = re.compile(r"(\d{1,4})\s*[-\s]?\s*(?:qism|серия|ep\b|episode)", re.I)
+
+
+def parse_backup_caption(caption: str, series: list) -> tuple[int, int, str, str] | None:
+    """Zaxira kanal xabari izohidan (serial_id, qism, til, usul) ni topadi.
+    usul: 'tag' (🆔 DZ-s1-e014-uz — aniq), 'hash' (#s1 #e014 #uz), 'title' (serial nomi + "14-qism" — taxminiy)."""
+    cap = caption or ""
+    m = _TAG_RE.search(cap)
+    if m:
+        return int(m.group(1)), int(m.group(2)), m.group(3), "tag"
+    m = _HASH_RE.search(cap)
+    if m:
+        return int(m.group(1)), int(m.group(2)), m.group(3), "hash"
+    low = cap.lower()
+    hits = [s for s in series if s["title_uz"] and s["title_uz"].lower() in low]
+    if len(hits) != 1:             # nom topilmasa yoki bir nechta mos kelsa — taxmin qilmaymiz (adashmaslik uchun)
+        return None
+    e = _EPNUM_RE.search(cap)
+    if not e:
+        return None
+    return hits[0]["id"], int(e.group(1)), "uz", "title"
+
+
+def index_backup_message(sid: int, ep: int, lang: str, msg_id: int, file_id: str, duration: float, how: str) -> tuple[str, str]:
+    """Zaxira kanaldagi xabarni qismga bog'laydi. Qaytaradi: (holat, izoh); holat: ok|same|new|conflict|skip."""
+    if not db.get_series(sid):
+        return "skip", f"serial №{sid} bazada yo'q"
+    other = [r for r in db.episode_by_file_id(file_id) if not (r["series_id"] == sid and r["ep"] == ep and r["lang"] == lang)]
+    if other:
+        o = other[0]
+        return "conflict", f"bu video allaqachon s{o['series_id']} e{o['ep']} ga bog'langan"
+    row = db.get_episode(sid, ep, lang)
+    if row is None:
+        dest = Path(cfg.get("storage_dir")) / f"s{sid}" / f"e{ep:03d}_{lang}.mp4"
+        db.upsert_episode(sid, ep, lang, str(dest), msg_id, file_id, float(duration or 0))
+        return "new", f"s{sid} e{ep} yaratildi (fayl /restorevideos bilan tiklanadi)"
+    want = float(row["duration"] or 0)
+    if how != "tag" and want > 0 and duration and abs(duration - want) > max(3.0, want * 0.05):
+        return "conflict", f"davomiylik mos emas ({duration:.0f}s ≠ {want:.0f}s) — taxminiy yorliq, o'tkazildi"
+    if row["file_id"] == file_id:
+        return "same", "o'zgarmadi"
+    db.set_episode_backup(row["id"], msg_id, file_id)
+    return "ok", f"s{sid} e{ep} yangilandi"
+
+
+def normalize_layout() -> dict:
+    """Fayllarni yagona tartibga keltiradi: <storage>/s<serial>/e<qism:03>_<til>.mp4 (bazadagi yo'l ham yangilanadi)."""
+    base = Path(cfg.get("storage_dir"))
+    res = {"moved": 0, "ok": 0, "missing": 0, "clash": 0}
+    for r in db.all_episodes():
+        src = Path(r["path"] or "")
+        want = base / f"s{r['series_id']}" / f"e{int(r['ep']):03d}_{r['lang']}.mp4"
+        if not src.exists():
+            res["missing"] += 1
+            continue
+        if src.resolve() == want.resolve():
+            res["ok"] += 1
+            continue
+        if want.exists():
+            res["clash"] += 1
+            continue
+        want.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(want))
+        db.set_episode_path(r["id"], str(want))
+        res["moved"] += 1
+    return res
+
+
+def library_report() -> str:
+    """Har bir serial bo'yicha qismlar holati: ✅ fayl bor · ☁️ faqat zaxirada (tiklanadi) · ❌ yo'q."""
+    out = []
+    for s in sorted(db.list_series(), key=lambda x: x["id"]):
+        rows = sorted(db._x("SELECT ep,lang,path,file_id,premium_only FROM episodes WHERE series_id=?", (s["id"],), "all"),
+                      key=lambda r: (r["ep"], r["lang"]))
+        if not rows:
+            continue
+        cells = []
+        for r in rows:
+            ok = bool(r["path"]) and Path(r["path"]).exists()
+            mark = "✅" if ok else "☁️" if r["file_id"] else "❌"
+            cells.append(f"{r['ep']}{'' if r['lang'] == 'uz' else r['lang']}{mark}{'👑' if r['premium_only'] else ''}")
+        out.append(f"№{s['id']} {s['title_uz'][:30]}\n" + " ".join(cells))
+    return "\n\n".join(out) or "Kutubxona bo'sh."

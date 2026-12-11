@@ -2,6 +2,7 @@
 import html
 import logging
 import re
+import shutil
 from contextlib import suppress
 from pathlib import Path
 
@@ -71,7 +72,7 @@ HELP = """🛠 Admin buyruqlari
 /set dub_langs uz — foydalanuvchi dublyaj tillari (uz yoki uz,ru)
 
 /newseries, /series, /delseries ID, /delepisode ID
-/backup, /restore (zaxira .db ni tiklash), /restorevideos, /disk, /compress, /gemini, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
+/backup, /restore (zaxira .db ni tiklash), /restorevideos, /disk, /lib, /fixlayout, /reindex, /compress, /sponsor, /trdesc, /gemini, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
 
 
 def _panel_kb() -> InlineKeyboardMarkup:
@@ -361,6 +362,12 @@ async def admin_save_series_edit(m: Message, state: FSMContext):
     val = m.text.strip()
     if field in ("title_uz", "title_ru", "genre", "category", "desc_uz", "desc_ru"):
         db.update_series(sid, **{field: val})
+        if field in ("desc_uz", "desc_ru"):
+            # Qarama-qarshi til bo'sh bo'lsa avtomatik tarjima qilib to'ldiramiz
+            import textutil
+            cur = db.get_series(sid)
+            uz, ru = await textutil.fill_missing(cur["desc_uz"], cur["desc_ru"])
+            db.update_series(sid, desc_uz=uz, desc_ru=ru)
         library.schedule_series_backup(sid)
     await state.clear()
     txt, kb = _series_one_view(sid)
@@ -871,6 +878,148 @@ async def gemini_cmd(m: Message):
     await m.answer("\n\n".join(lines))
 
 
+@router.message(Command("sponsor"))
+async def sponsor_cmd(m: Message, command: CommandObject, bot: Bot):
+    """/sponsor <video havola> yoki videoga caption sifatida /sponsor [havola] — sponsor videoni qo'shadi
+    (brauzer uchun tayyorlaydi, "video oldidan majburiy" slot yaratadi). Mini ilovadagi yuklashdan mustaqil."""
+    import asyncio
+    import tempfile
+    import sponsor
+    arg = (command.args or "").strip()
+    vid = m.video or (m.document if m.document and (m.document.mime_type or "").startswith("video/") else None)
+    if not vid and not arg.startswith(("http://", "https://")):
+        return await m.answer("Foydalanish:\n1) Videoni yuboring va izohiga /sponsor yozing (≤20 MB; o'z Bot API serveri bo'lsa katta ham)\n"
+                              "2) /sponsor https://.../video.mp4  (to'g'ridan-to'g'ri mp4 havola)\n"
+                              "Havolasi bor sponsor uchun: /sponsor <video havola> yoki videoga izoh: /sponsor https://sayt")
+    await m.answer("⏳ Sponsor video tayyorlanmoqda...")
+    tmp = tempfile.mkdtemp()
+    src = str(Path(tmp) / "in.mp4")
+    link = ""
+    try:
+        if vid:
+            link = arg if arg.startswith(("http://", "https://")) else ""
+            await bot.download(vid.file_id, destination=src, timeout=600)
+        else:
+            await sponsor.download_url(arg, src)
+        res = await asyncio.to_thread(sponsor.register, src, link)
+    except ValueError as e:
+        return await m.answer(f"❌ {e}")
+    except TelegramBadRequest:
+        return await m.answer("❌ Telegram bot 20 MB dan katta faylni bera olmaydi. Havola bilan yuboring: /sponsor <mp4 havola> "
+                              "yoki mini ilovadan yuklang.")
+    except Exception as e:
+        logging.warning("sponsor xatosi", exc_info=True)
+        return await m.answer(f"❌ Xato: {type(e).__name__}: {str(e)[:150]}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    await m.answer(f"✅ Sponsor qo'shildi: {res['id']} · {res['duration']:.0f} s · {res['mb']:.1f} MB\n"
+                   "Video oldidan majburiy reklama sifatida ishlaydi (5 s dan keyin o'tkazib yuborish).\n"
+                   "Majburiy tanlov oynasida «reklama ko'rish» ham shuni ishlatadi (/set gate_on 1).")
+
+
+@router.message(Command("trdesc"))
+async def trdesc_cmd(m: Message, command: CommandObject):
+    """/trdesc <serial_id> — tavsifni (RU/EN matndan) o'zbekchaga qayta tarjima qiladi (mavjud UZ tavsifni almashtiradi)."""
+    import textutil
+    a = (command.args or "").split()
+    if not a or not a[0].isdigit() or not db.get_series(int(a[0])):
+        return await m.answer("Foydalanish: /trdesc <serial_id>. Avval boshqa tilda (RU) tavsifni kiriting.")
+    sid = int(a[0])
+    s = db.get_series(sid)
+    src = (s["desc_ru"] or s["desc_uz"] or "").strip()
+    if not src:
+        return await m.answer("Tavsif bo'sh.")
+    uz = await textutil.translate(src, "uz")
+    db.update_series(sid, desc_uz=uz)
+    library.schedule_series_backup(sid)
+    await m.answer(f"✅ O'zbekcha tavsif:\n{uz[:900]}")
+
+
+def _backup_chat():
+    return runner.parse_chat_id(cfg.get("backup_channel_id"))
+
+
+def _index_video(msg_id: int, caption: str, vid) -> tuple[str, str]:
+    """Zaxira kanaldagi bitta video xabarini qismga bog'laydi (yorliq/nom bo'yicha). (holat, izoh)."""
+    got = library.parse_backup_caption(caption or "", list(db.list_series()))
+    if not got:
+        return "skip", "izohdan serial/qismni aniqlab bo'lmadi (🆔 DZ-s…-e…-uz yorlig'i yoki «Serial nomi — 14-qism» kerak)"
+    sid, ep, lang, how = got
+    return library.index_backup_message(sid, ep, lang, msg_id, vid.file_id, float(getattr(vid, "duration", 0) or 0), how)
+
+
+@router.channel_post(F.video | F.document)
+async def backup_channel_post(m: Message):
+    """Zaxira kanalga (qo'lda yoki bot) tashlangan video avtomatik indekslanadi — bot kanalda admin bo'lishi kerak."""
+    if _backup_chat() is None or m.chat.id != _backup_chat():
+        return
+    vid = m.video or m.document
+    if m.document and not (m.document.mime_type or "").startswith("video/"):
+        return
+    st, note = _index_video(m.message_id, m.caption or "", vid)
+    logging.info("zaxira kanal xabari %s: %s — %s", m.message_id, st, note)
+
+
+class _FromBackup(Filter):
+    """Zaxira kanaldan forward qilingan video (admin qayta indekslash uchun yuboradi)."""
+
+    async def __call__(self, m: Message) -> bool:
+        fo = getattr(m, "forward_origin", None)
+        chat = getattr(fo, "chat", None)
+        return bool(chat) and _backup_chat() is not None and chat.id == _backup_chat() and bool(m.video or m.document)
+
+
+_reindex_stats: dict[int, dict] = {}
+
+
+@router.message(_FromBackup())
+async def reindex_forwarded(m: Message):
+    """/reindex rejimi: zaxira kanaldan videolarni shu yerga forward qiling — har biri o'z qismiga bog'lanadi."""
+    vid = m.video or m.document
+    mid = getattr(m.forward_origin, "message_id", 0) or 0
+    st, note = _index_video(mid, m.caption or "", vid)
+    d = _reindex_stats.setdefault(m.from_user.id, {"ok": 0, "new": 0, "same": 0, "conflict": 0, "skip": 0, "notes": []})
+    d[st] += 1
+    if st in ("conflict", "skip") and len(d["notes"]) < 15:
+        d["notes"].append(f"msg {mid}: {note}")
+
+
+@router.message(Command("reindex"))
+async def reindex_cmd(m: Message, bot: Bot):
+    """/reindex — oldin forward qilingan videolar natijasi; so'ng yo'qolgan fayllarni tiklashga urinadi."""
+    import library as lib
+    if _backup_chat() is None:
+        return await m.answer("Zaxira kanal sozlanmagan (backup_channel_id).")
+    d = _reindex_stats.pop(m.from_user.id, None)
+    if not d:
+        return await m.answer("Zaxira kanaldan videolarni (bir nechtasini birdan belgilab) shu botga FORWARD qiling, so'ng yana /reindex yuboring.\n"
+                              "Eslatma: kanalda «content protection» yoqilgan bo'lsa forward qilib bo'lmaydi; yangi yuklashlar uchun himoya "
+                              "standart o'chiq (/set backup_protect 0).")
+    r = await lib.restore_missing(bot)
+    txt = (f"📥 Indekslandi: yangilandi {d['ok']}, yangi {d['new']}, o'zgarmadi {d['same']}\n"
+           f"⚠️ Mos kelmadi: {d['conflict']}, aniqlanmadi: {d['skip']}\n"
+           f"🎞 Fayl tiklash: {r['ok']} ta (katta {r['big']}, takror {r['dup']}, mos emas {r['mismatch']}, xato {r['fail']})")
+    if d["notes"]:
+        txt += "\n\n" + "\n".join(d["notes"])
+    await m.answer(txt[:3900])
+
+
+@router.message(Command("lib"))
+async def lib_cmd(m: Message):
+    """Kutubxona holati: ✅ fayl bor · ☁️ faqat zaxirada (/restorevideos) · ❌ yo'q · 👑 Premium."""
+    import library as lib
+    await m.answer(lib.library_report()[:3900])
+
+
+@router.message(Command("fixlayout"))
+async def fixlayout_cmd(m: Message):
+    """Fayllarni yagona tartibga keltiradi: s<serial>/e<qism>_<til>.mp4."""
+    import asyncio
+    import library as lib
+    r = await asyncio.to_thread(lib.normalize_layout)
+    await m.answer(f"📁 Ko'chirildi {r['moved']}, joyida {r['ok']}, fayl yo'q {r['missing']}, nom band {r['clash']}")
+
+
 @router.message(Command("disk"))
 async def disk_cmd(m: Message):
     """Volume/disk holati: umumiy, band, bo'sh + kutubxona hajmi."""
@@ -1001,15 +1150,62 @@ async def cardprice_cmd(m: Message, command: CommandObject):
     await m.answer(f"✅ Saqlandi: {cur}")
 
 
+def _vip_kb(sid: int) -> InlineKeyboardMarkup:
+    b = InlineKeyboardButton
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [b(text="👑 Hammasi Premium", callback_data=f"vp:f:{sid}:0"), b(text="🆓 Hammasi bepul", callback_data=f"vp:a:{sid}:0")],
+        [b(text="🆓 1–3 bepul, qolgani 👑", callback_data=f"vp:f:{sid}:3"), b(text="🆓 1–5 bepul, qolgani 👑", callback_data=f"vp:f:{sid}:5")],
+        [b(text="🆓 1–10 bepul, qolgani 👑", callback_data=f"vp:f:{sid}:10"), b(text="⬅️ Ro'yxat", callback_data="vp:l:0:0")]])
+
+
+def _vip_text(sid: int) -> str:
+    s = db.get_series(sid)
+    n, v = db.premium_summary(sid)
+    return f"🎬 {s['title_uz']}\nQismlar: {n} · 👑 Premium: {v} · 🆓 Bepul: {n - v}\n\nTanlang:"
+
+
 @router.message(Command("vip"))
 async def vip_cmd(m: Message, command: CommandObject):
-    """/vip <serial_id> <qism|all> <on|off> — qismni faqat Premium uchun qilish."""
+    """/vip — tugmali menyu. Yoki: /vip <serial_id> <qism|all|from N> <on|off>
+    (/vip 1 all on · /vip 1 5 off · /vip 1 from 6 on = 6-qismdan boshlab Premium)."""
     a = (command.args or "").split()
+    if not a:
+        rows = db.list_series()
+        if not rows:
+            return await m.answer("Serial yo'q.")
+        kb = [[InlineKeyboardButton(text=f"{'👑 ' if db.premium_summary(r['id'])[1] else ''}{r['title_uz'][:40]}",
+                                    callback_data=f"vp:s:{r['id']}:0")] for r in rows[:40]]
+        return await m.answer("Qaysi kinoni Premium qilamiz?", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    if len(a) == 4 and a[0].isdigit() and a[1] == "from" and a[2].isdigit() and a[3] in ("on", "off"):
+        if a[3] == "on":
+            n = db.set_premium_from(int(a[0]), max(int(a[2]) - 1, 0))
+            return await m.answer(f"✅ {int(a[2])}-qismdan boshlab 👑 Premium ({n} yozuv).")
+        n = db.set_premium_only(int(a[0]), None, False)
+        return await m.answer(f"✅ Hammasi bepul ({n}).")
     if len(a) != 3 or not a[0].isdigit() or a[2] not in ("on", "off") or not (a[1] == "all" or a[1].isdigit()):
-        return await m.answer("Foydalanish: /vip <serial_id> <qism|all> <on|off>\nMasalan: /vip 1 all on  (1-serial hammasi Premium)\n"
-                              "/vip 1 5 off  (5-qism bepul)")
+        return await m.answer("Foydalanish: /vip  (tugmali menyu)\n/vip <serial_id> <qism|all> <on|off>\n/vip <serial_id> from <N> on")
     n = db.set_premium_only(int(a[0]), None if a[1] == "all" else int(a[1]), a[2] == "on")
     await m.answer(f"✅ {n} ta yozuv yangilandi ({'👑 faqat Premium' if a[2] == 'on' else 'bepul'}).")
+
+
+@router.callback_query(F.data.startswith("vp:"))
+async def vip_cb(c: CallbackQuery):
+    _, act, sid, n = c.data.split(":")
+    sid, n = int(sid), int(n)
+    if act == "l":
+        rows = db.list_series()
+        kb = [[InlineKeyboardButton(text=f"{'👑 ' if db.premium_summary(r['id'])[1] else ''}{r['title_uz'][:40]}",
+                                    callback_data=f"vp:s:{r['id']}:0")] for r in rows[:40]]
+        return await c.message.edit_text("Qaysi kinoni Premium qilamiz?", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    if not db.get_series(sid):
+        return await c.answer("Serial topilmadi", show_alert=True)
+    if act == "f":
+        db.set_premium_from(sid, n)
+    elif act == "a":
+        db.set_premium_only(sid, None, False)
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(_vip_text(sid), reply_markup=_vip_kb(sid))
+    await c.answer("✅" if act != "s" else "")
 
 
 @router.message(Command("backup"))

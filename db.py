@@ -218,6 +218,13 @@ def upsert_episode(sid, ep, lang, path, backup_msg, file_id, duration=0.0):
           ON CONFLICT(series_id,ep,lang) DO UPDATE SET path=?,backup_msg=?,file_id=?,duration=?""",
        (sid, ep, lang, path, backup_msg, file_id, int(time.time()), float(duration),
         path, backup_msg, file_id, float(duration)))
+    # "N-qismdan boshlab Premium" qoidasi yangi yuklangan qismlarga ham qo'llanadi
+    try:
+        vf = get_setting(f"vipfrom_{sid}")
+        if vf and vf.isdigit() and int(ep) > int(vf):
+            _x("UPDATE episodes SET premium_only=1 WHERE series_id=? AND ep=?", (sid, ep))
+    except Exception:
+        pass
 
 
 def all_episodes():
@@ -399,6 +406,14 @@ def delete_setting(key):
     _x("DELETE FROM settings WHERE key=?", (key,))
 
 
+def set_episode_backup(eid, msg_id, file_id):
+    _x("UPDATE episodes SET backup_msg=?,file_id=? WHERE id=?", (msg_id, file_id, eid))
+
+
+def episode_by_file_id(file_id):
+    return _x("SELECT * FROM episodes WHERE file_id=?", (file_id,), "all")
+
+
 def set_episode_path(eid, path):
     _x("UPDATE episodes SET path=? WHERE id=?", (path, eid))
 
@@ -430,8 +445,24 @@ def restore_from(path: str) -> dict:
 def set_premium_only(sid: int, ep: int | None, flag: bool) -> int:
     """ep=None: serialning hamma qismlari. Qaytaradi: o'zgargan qatorlar soni."""
     if ep is None:
+        if not flag:
+            delete_setting(f"vipfrom_{sid}")
         return _x("UPDATE episodes SET premium_only=? WHERE series_id=?", (1 if flag else 0, sid), "rowcount")
     return _x("UPDATE episodes SET premium_only=? WHERE series_id=? AND ep=?", (1 if flag else 0, sid, ep), "rowcount")
+
+
+def set_premium_from(sid: int, first_free: int) -> int:
+    """Birinchi `first_free` qism bepul, qolgani 👑 Premium (first_free=0 → hammasi Premium)."""
+    _x("UPDATE episodes SET premium_only=0 WHERE series_id=? AND ep<=?", (sid, first_free), "rowcount")
+    set_setting(f"vipfrom_{sid}", str(first_free))
+    return _x("UPDATE episodes SET premium_only=1 WHERE series_id=? AND ep>?", (sid, first_free), "rowcount")
+
+
+def premium_summary(sid: int) -> tuple[int, int]:
+    """(jami qism, 👑 qismlar soni) — bir xil qism turli tillarda bir marta sanaladi."""
+    r = _x("SELECT COUNT(DISTINCT ep) AS n, COUNT(DISTINCT CASE WHEN premium_only=1 THEN ep END) AS v FROM episodes WHERE series_id=?",
+           (sid,), "one")
+    return int(r["n"] or 0), int(r["v"] or 0)
 
 
 # ---------- karta orqali to'lov (chek -> admin tasdiqlaydi) ----------

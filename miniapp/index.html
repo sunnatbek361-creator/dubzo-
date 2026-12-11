@@ -320,6 +320,8 @@ $("vid").addEventListener("timeupdate",()=>{
  updUI();
  if(Math.floor(v.currentTime)%3===0)savePos();
  if(d&&v.currentTime/d>0.6)prefetchNext();
+ // Ba'zi WebView'larda "ended" kelmaydi (metadata noto'g'ri bo'lsa): oxiriga yetganini o'zimiz aniqlaymiz
+ if(isFinite(v.duration)&&v.duration>3&&v.currentTime>=v.duration-0.2&&!v.loop)onEnd();
  checkMarks();
 });
 $("vid").addEventListener("seeked",checkMarks);
@@ -399,12 +401,17 @@ let wmT;function wm(txt){const w=$("wm");w.textContent=txt;clearInterval(wmT);
 function closePl(){playSeq++;adBusy=false;try{if(tg.isFullscreen)tg.exitFullscreen()}catch(e){}if(curFin)curFin(false);clearTimeout(pauseT);hideEnd();pref=null;try{$("nv").removeAttribute("src")}catch(e){}savePos();const v=$("vid");v.pause();v.removeAttribute("src");v.load();$("pl").style.display="none";overlay(false);clearInterval(wmT)}
 function nextEp(){if(cur&&hasNextEp())play(curEp+1)}
 function prevEp(){if(cur&&curEp>1&&hasEp(curEp-1))play(curEp-1)}
-$("vid").addEventListener("ended",async()=>{
- if(adBusy)return;adBusy=true;
+let endDone=-1;
+async function onEnd(){
+ // Reklama/zanjir xatoga tushsa ham hisoblagich chiqishi shart (avval adBusy "qotib" qolib, keyingi qism o'tmasdi)
+ if(adBusy||endDone===playSeq)return;endDone=playSeq;const my=playSeq;adBusy=true;
  if(curPlayKey){try{localStorage.removeItem("pos_"+curPlayKey)}catch(e){}}
- await runGroup(Sched.slotsAt(plan,"post"));
- adBusy=false;showEnd();      // ReelShort kabi: 3 soniya hisoblagich, keyin avtomatik keyingi qism
-});
+ try{await runGroup(Sched.slotsAt(plan,"post"))}catch(e){}
+ adBusy=false;
+ if(my===playSeq)showEnd();      // ReelShort kabi: 3 soniya hisoblagich, keyin avtomatik keyingi qism
+}
+$("vid").addEventListener("ended",onEnd);
+$("vid").addEventListener("playing",()=>{if($("vid").currentTime<1)endDone=-1});
 document.addEventListener("visibilitychange",()=>{if(document.hidden){savePos();$("vid").pause()}});
 /* Saqlashni qiyinlashtirish: kontekst menyu, sudrash, tez tugmalar (ekran yozuvini/skrinshotni to'xtata olmaydi) */
 ["contextmenu","dragstart","selectstart"].forEach(ev=>document.addEventListener(ev,e=>{if(e.target.closest&&e.target.closest("#pl,#sp"))e.preventDefault()}));

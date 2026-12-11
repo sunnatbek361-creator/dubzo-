@@ -638,14 +638,16 @@ async def admin_grant(body: dict, x_init_data: str = Header("")):
 @app.post("/api/admin/series")
 async def admin_series(body: dict, x_init_data: str = Header("")):
     admin_auth(x_init_data)
+    import textutil
+    d_uz, d_ru = await textutil.fill_missing(str(body.get("desc_uz") or ""), str(body.get("desc_ru") or ""))
     sid = db.create_series(
         str(body["title_uz"]).strip(),
         str(body.get("title_ru") or body["title_uz"]).strip(),
         str(body.get("genre") or "").strip(),
         int(body.get("total_eps") or 0),
         category=str(body.get("category") or "").strip(),
-        desc_uz=str(body.get("desc_uz") or "").strip(),
-        desc_ru=str(body.get("desc_ru") or "").strip(),
+        desc_uz=d_uz,
+        desc_ru=d_ru,
     )
     library.schedule_series_backup(sid)
     return {"ok": True, "id": sid}

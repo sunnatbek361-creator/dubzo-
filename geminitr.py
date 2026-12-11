@@ -65,6 +65,14 @@ def parse_json(text: str):
     return json.loads(t)
 
 
+_MODEL_CACHE: dict[str, list[str]] = {}
+
+
+def _kid(key) -> str:
+    import hashlib
+    return hashlib.sha1(key.reveal().encode()).hexdigest()
+
+
 def rank_models(names: list[str]) -> list[str]:
     """Matnli gemini modellari: 'flash' (tez/arzon) avval, so'ng 'pro'; tts/image/embedding/live/preview-audio chiqarib tashlanadi."""
     bad = ("tts", "image", "embed", "live", "audio", "robotics", "computer-use", "aqa", "veo", "imagen", "learnlm", "gemma", "customtools")
@@ -80,7 +88,7 @@ async def diagnose(key: Secret, transport=None) -> str:
     """Kalitni tekshiradi (kalit chiqarilmaydi): holat + mavjud modellar + sinov so'rovi."""
     tr = transport or AiohttpTransport()
     try:
-        c = GeminiClient(key, [], tr, retries=0, timeout=40.0)
+        c = GeminiClient(key, [], tr, retries=0, timeout=40.0, use_cache=False)
         try:
             models = await c.list_models()
         except TTSError as e:
@@ -88,7 +96,7 @@ async def diagnose(key: Secret, transport=None) -> str:
         if not models:
             return "⚠️ Kalit ishlaydi, lekin generateContent qo'llaydigan model ko'rinmadi (loyihada Generative Language API yoqilmagan bo'lishi mumkin)."
         async def one(m: str) -> tuple[str, str]:
-            c2 = GeminiClient(key, [m], tr, retries=0, timeout=45.0)
+            c2 = GeminiClient(key, [m], tr, retries=0, timeout=45.0, use_cache=False)
             c2._discovered = True                      # sinovda qayta kashf qilmaymiz
             t0 = asyncio.get_event_loop().time()
             try:
@@ -108,12 +116,17 @@ async def diagnose(key: Secret, transport=None) -> str:
 
 class GeminiClient:
     def __init__(self, key: Secret, models: list[str], transport, sleep=asyncio.sleep, retries: int = 2,
-                 timeout: float = 90.0, gate=None):
+                 timeout: float = 90.0, gate=None, use_cache: bool = True):
         self.key, self.models, self.transport = key, models or list(DEFAULT_MODELS), transport
         self.gate = gate           # parallel ishlar orasida UMUMIY cheklov (thread-xavfsiz)
         self._sleep, self.retries, self.timeout = sleep, retries, timeout
         self.used_model = ""
         self._discovered = False   # model ro'yxati bir marta avtomatik topiladi
+        # Avval topilgan ishlaydigan modellar xotirada: har yangi ish 404 modellarda vaqt yo'qotmaydi
+        cached = _MODEL_CACHE.get(_kid(key)) if (key and use_cache) else None
+        if cached:
+            self.models = list(cached)
+            self._discovered = True
 
     def _classify(self, r) -> TTSError:
         low = r.text(400).lower()
@@ -202,6 +215,7 @@ class GeminiClient:
             if found:
                 logging.warning("Gemini: sozlangan modellar yo'q, topilgan modellar ishlatiladi: %s", found[:4])
                 self.models = found[:4]
+                _MODEL_CACHE[_kid(self.key)] = list(self.models)
                 return await self.generate_json(system, user, temperature, parts)
         raise last or TransientError("Gemini: model ishlamadi")
 

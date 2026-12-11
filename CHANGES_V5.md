@@ -56,3 +56,17 @@
 - VoiceLab tekshiruvi: saqlangan kalit matnidagi nuqsonlar ('...', bo'sh joy, tirnoq, qisqa) serverga yuborishdan oldin aniq aytiladi.
 - /gemini kalitlarni bazadan (/importkeys) ham o'qiydi (avval faqat muhitdan o'qib 'kiritilmagan' deb xato aytardi).
 - /gemini endi har bir modelni alohida sinaydi (✅ vaqt / ❌ sabab) va ishlaganlarini /set gemini_models uchun tavsiya qiladi.
+
+## v5.9
+- Keyingi qism avtomatik o'tishi: tugash zanjiri (post-reklama) xatoga tushsa ham hisoblagich chiqadi; WebView `ended` bermasa, oxiriga yetish o'zimiz aniqlanadi.
+- `/vip` — tugmali menyu: kinoni tanlab "hammasi 👑", "hammasi bepul", "1–3/1–5/1–10 bepul, qolgani 👑". `/vip <id> from <N> on` — N-qismdan boshlab Premium; qoida keyin yuklangan yangi qismlarga ham qo'llanadi.
+- `/sponsor` — sponsor videoni bot orqali qo'shish (video + izoh yoki mp4 havola): brauzerga tayyorlaydi, siqadi, "video oldidan majburiy" slotni o'zi yaratadi.
+- Tavsif tarjimasi: bitta tilda kiritilgan tavsif ikkinchi tilga avtomatik tarjima qilinadi (Gemini → Google zaxira); `/trdesc <serial>` qayta tarjima.
+- Gemini: topilgan ishlaydigan modellar xotirada saqlanadi (har ishda 404 modellarda vaqt ketmaydi).
+
+## v5.10
+- Zaxira kanal: izohdan (🆔 DZ-s…-e…-uz, #s #e #uz yoki «Serial nomi — 14-qism») qismni aniqlab bog'lash; adashmaslik: aniq yorliq ishonchli, taxminiy (nom bo'yicha) faqat davomiylik mos kelsa, bir file_id ikki qismga bog'lanmaydi.
+- Bot kanalda admin bo'lsa, kanalga tashlangan video avtomatik indekslanadi (`channel_post`); zaxira kanaldan forward qilingan videolar `/reindex` bilan bog'lanadi va yo'qolgan fayllar tiklanadi.
+- `/lib` — qismlar holati (✅ fayl · ☁️ faqat zaxirada · ❌ yo'q · 👑); `/fixlayout` — fayllarni s<serial>/e<qism>_<til>.mp4 tartibiga keltiradi.
+- `backup_protect` (standart 0): zaxira videolari forward qilinadigan bo'ladi (qayta indekslash uchun).
+- `/sponsor` yoki zaxira forward izohli video endi dublyaj sifatida qabul qilinmaydi (IsDubMedia filtri).
