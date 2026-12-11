@@ -72,12 +72,16 @@ class GeminiClient:
         self.gate = gate           # parallel ishlar orasida UMUMIY cheklov (thread-xavfsiz)
         self._sleep, self.retries, self.timeout = sleep, retries, timeout
         self.used_model = ""
+        # Google AI Studio kalitlari "AIza..." bilan boshlanadi. "AQ." (Vertex/Cloud) kalitlari bu manzilda 404 beradi.
+        self.odd_key = bool(key) and not key.reveal().startswith("AIza")
 
     def _classify(self, r) -> TTSError:
         low = r.text(400).lower()
         st = r.status
         if st == 404 or ("not found" in low and "model" in low):
-            return ModelMissing(f"model topilmadi (HTTP {st})")
+            hint = (" — kalit AI Studio formatida emas (AIza... bilan boshlanishi kerak): aistudio.google.com/apikey dan oling"
+                    if self.odd_key else "")
+            return ModelMissing(f"model topilmadi (HTTP {st}){hint}")
         if st == 429:
             if "quota" in low and ("per day" in low or "daily" in low or "billing" in low):
                 return QuotaExceededError("Gemini: kunlik/hisob limiti tugadi")

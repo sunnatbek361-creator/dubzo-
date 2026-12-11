@@ -43,6 +43,8 @@ DEFAULTS = {
     "el_clone": "1",              # 1 = personaj ovozini klonlash, 0 = faqat tayyor ovozlar (cast)
     "el_voices_male": "", "el_voices_female": "",   # ElevenLabs voice_id lar (vergul bilan): personajlar ovozi
     "max_upload_mb": "3000",
+    "gate_on": "0", "gate_channel": "", "gate_methods": "pay,sub,ad",   # ko'rish eshigi: Premium | kanalga obuna | reklama
+    "store_compress": "1",        # 1 = saqlanadigan videolar 720p/CRF27 ga siqiladi (joy tejash)
     "video_delivery": "app",      # app = oddiy foydalanuvchiga video FAQAT Mini App'da; both = chatga ham yuboriladi (admin doim ikkalasini oladi)
     "dub_workers": "3",                  # bir vaqtda nechta video ishlanadi (1-8)
     "translator_order": "gemini,groq", "bg_level": "0.6", "gemini_gender": "1", "bg_method": "keep",   # LLM tarjimon tartibi
@@ -57,7 +59,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review"}
+            "video_delivery", "store_compress", "gate_on", "gate_channel", "gate_methods", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 
 
@@ -156,6 +158,27 @@ def plans() -> dict[str, tuple[int, int]]:
             pass
     return {"week": (int(os.getenv("DAYS_WEEK", 7)), int(os.getenv("STARS_WEEK", 100))),
             "month": (int(os.getenv("DAYS_MONTH", 30)), int(os.getenv("STARS_MONTH", 300)))}
+
+
+def card_info() -> dict | None:
+    """Karta orqali to'lov: {'number','holder','prices':{plan: so'm}} yoki None (sozlanmagan)."""
+    import db
+    num = re.sub(r"\D", "", db.get_setting("card_number") or "")
+    if len(num) < 12:
+        return None
+    try:
+        prices = {k: int(v) for k, v in json.loads(db.get_setting("card_prices") or "{}").items() if int(v) > 0}
+    except Exception:
+        prices = {}
+    pl = plans()
+    prices = {k: v for k, v in prices.items() if k in pl}
+    if not prices:
+        return None
+    return {"number": num, "holder": (db.get_setting("card_holder") or "").strip()[:60], "prices": prices}
+
+
+def fmt_card(num: str) -> str:
+    return " ".join(num[i:i + 4] for i in range(0, len(num), 4))
 
 
 def save_plans(p: dict[str, tuple[int, int]]):
@@ -266,6 +289,17 @@ def clean_setting(key: str, value: str) -> str:
         return str(f)
     if k == "bg_method" and v.lower() not in ("keep", "vocalcut"):
         raise ValueError("bg_method: keep | vocalcut")
+    if k in ("gate_on", "store_compress") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
+        raise ValueError(f"{k}: 0 yoki 1")
+    if k == "gate_methods" and not set(x.strip() for x in v.lower().split(",")) <= {"pay", "sub", "ad"}:
+        raise ValueError("gate_methods: pay,sub,ad dan (vergul bilan)")
+    if k == "gate_channel":
+        m = re.fullmatch(r"(?:https?://)?(?:t\.me/)?@?([A-Za-z][A-Za-z0-9_]{3,31})", v)
+        if m:
+            return "@" + m.group(1)
+        if not re.fullmatch(r"-100\d{5,}", v):
+            raise ValueError("gate_channel: @kanalnom yoki -100... ID (bot kanalda admin bo'lishi shart)")
+        return v
     if k in ("gemini_gender", "gemini_review", "el_clone") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
         raise ValueError(f"{k}: 0 yoki 1")
     if k == "translator_order" and not re.fullmatch(r"[a-z0-9_,\s]{1,80}", v.lower()):

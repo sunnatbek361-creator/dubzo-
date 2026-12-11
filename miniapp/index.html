@@ -46,6 +46,13 @@ nav button{flex:1;border:0;border-radius:0;background:none;padding:14px;color:va
 #endc{display:none;position:absolute;inset:0;background:rgba(0,0,0,.82);z-index:6;align-items:center;justify-content:center;text-align:center;padding:20px}
 #endc.on{display:flex}#endc b{display:block;font-size:18px;margin-bottom:6px}#endc button{margin:8px 6px 0;padding:11px 18px;border:0;border-radius:12px;font-weight:600;background:var(--gold);color:#17120a}
 #endc button.g{background:#2a2a2a;color:#fff}
+#pl .ov{position:absolute;left:0;right:0;bottom:0;z-index:8;background:linear-gradient(transparent,rgba(0,0,0,.78));padding-bottom:env(safe-area-inset-bottom,0);transition:opacity .25s}
+#pl .ov.hid{opacity:0;pointer-events:none}
+#ctl #spd,#ctl #fs{width:auto;min-width:44px;padding:0 8px;font-size:13px;font-weight:700}
+#gate{position:fixed;inset:0;background:rgba(0,0,0,.86);z-index:40;display:none;align-items:flex-end;justify-content:center}
+#gate .gbox{width:100%;max-width:520px;background:var(--card);border-radius:22px 22px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom,0));text-align:center}
+#gate h3{margin:0 0 6px}#gate button{display:block;width:100%;margin:8px 0 0;padding:13px;border:0;border-radius:14px;font-weight:600;background:#2a2a2a;color:#fff}
+#gate button.gb{background:var(--gold);color:#17120a}
 #ctl{display:flex;gap:10px;align-items:center;padding:8px 12px 0}#ctl button{width:44px;height:36px;border:0;border-radius:10px;background:#222;color:#fff;font-size:16px}
 #ctl input[type=range]{flex:1;accent-color:var(--gold)}#ctl #tc{padding:0;white-space:nowrap}
 .bx{border-radius:14px;overflow:hidden;margin:8px 0;background:var(--card)}.bx img{width:100%;display:block}.bx iframe{width:100%;height:110px;border:0}.bx.wide{grid-column:1/-1}
@@ -85,23 +92,26 @@ video::-internal-media-controls-download-button{display:none}video::-webkit-medi
     <div id="endc"><div><b id="endt"></b><button id="endgo"></button><button id="endno" class="g"></button></div></div>
   </div>
   <video id="nv" preload="auto" muted playsinline style="display:none"></video>
-  <div id="ctl"><button id="pp" aria-label="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="tc">0:00 / 0:00</span></div>
+  <div class="ov" id="ov">
+  <div id="ctl"><button id="pp" aria-label="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="tc">0:00 / 0:00</span><button id="spd">1x</button><button id="fs">⛶</button></div>
   <div class="bar">
     <button onclick="seekBy(-10)">⏪ 10s</button>
     <button onclick="seekBy(10)">10s ⏩</button>
     <button onclick="closePl()" id="bclose"></button>
     <button onclick="nextEp()" id="bnext"></button>
   </div>
+  </div>
 </div>
+<div id="gate"><div class="gbox" id="gate_b"></div></div>
 <script src="sched.js"></script>
 <script>
 const tg=Telegram.WebApp;tg.ready();tg.expand();try{tg.disableVerticalSwipes()}catch(e){}
 const D={uz:{home:"Asosiy",prem:"Premium",eps:"Qismlar",audio:"Ovoz tili",close:"Yopish",next:"Keyingi →",nextin:"Keyingi qism {n} — {s} soniyadan keyin",nownext:"▶ Hozir",stay:"Bekor",theend:"Hozircha keyingi qism yo'q",
  free:"Bepul, reklama bilan",noads:"Reklamasiz tomosha",week:"Hafta",month:"Oy",stars:"Stars",active:"Premium faol: ",
- soon:"Hozircha video yo'q",err:"Xatolik. Qayta urinib ko'ring.",paid:"Premium yoqildi!",ep:"qism",ref:"Do'stlarni taklif qiling",refd:"har bir do'st uchun +{d} kun Premium",inv:"Taklif qilinganlar",share:"Ulashish",mydubs:"🎬 Mening dublyajlarim",cat:"📺 Katalog",all:"Hammasi",renamePrompt:"Yangi nom kiriting:",delConfirm:"Video o'chirilsinmi?"},
+ soon:"Hozircha video yo'q",vip_d:"Bu qism faqat Premium obunachilar uchun 👑",g_card:"Karta orqali to'lash",card_t:"Karta orqali to'lov",card_n:"Karta raqami",card_copy:"Nusxalash",card_copied:"Nusxalandi",card_send:"Chekni botga yuborish",card_hint:"To'lovni qiling, so'ng chek (skrinshot) ni botga yuboring. Admin tekshirib, Premiumni yoqadi.",card_sum:"To'lov summasi",som:"so'm",gate_t:"Davom etish uchun tanlang",gate_d:"Bu qismni ko'rish uchun quyidagilardan birini bajaring:",g_pay:"Premium olish (reklamasiz)",g_sub:"Kanalga obuna bo'lish",g_chk:"Obunani tekshirish",g_ad:"Reklama ko'rib davom etish",g_not:"Obuna topilmadi. Avval kanalga a'zo bo'ling.",err:"Xatolik. Qayta urinib ko'ring.",paid:"Premium yoqildi!",ep:"qism",ref:"Do'stlarni taklif qiling",refd:"har bir do'st uchun +{d} kun Premium",inv:"Taklif qilinganlar",share:"Ulashish",mydubs:"🎬 Mening dublyajlarim",cat:"📺 Katalog",all:"Hammasi",renamePrompt:"Yangi nom kiriting:",delConfirm:"Video o'chirilsinmi?"},
  ru:{home:"Главная",prem:"Premium",eps:"Серии",audio:"Язык озвучки",close:"Закрыть",next:"Следующая →",nextin:"Серия {n} — через {s} с",nownext:"▶ Сейчас",stay:"Отмена",theend:"Следующей серии пока нет",
  free:"Бесплатно, с рекламой",noads:"Просмотр без рекламы",week:"Неделя",month:"Месяц",stars:"Stars",active:"Premium активен до: ",
- soon:"Пока нет видео",err:"Ошибка. Попробуйте ещё раз.",paid:"Premium включён!",ep:"сер.",ref:"Пригласите друзей",refd:"+{d} дн. Premium за каждого друга",inv:"Приглашено",share:"Поделиться",mydubs:"🎬 Мои дубляжи",cat:"📺 Каталог",all:"Все",renamePrompt:"Введите новое название:",delConfirm:"Удалить видео?"}};
+ soon:"Пока нет видео",vip_d:"Эта серия только для Premium 👑",g_card:"Оплата картой",card_t:"Оплата картой",card_n:"Номер карты",card_copy:"Копировать",card_copied:"Скопировано",card_send:"Отправить чек боту",card_hint:"Оплатите, затем отправьте чек (скриншот) боту. Админ проверит и включит Premium.",card_sum:"Сумма",som:"сум",gate_t:"Выберите, чтобы продолжить",gate_d:"Чтобы смотреть эту серию, выполните одно из действий:",g_pay:"Купить Premium (без рекламы)",g_sub:"Подписаться на канал",g_chk:"Проверить подписку",g_ad:"Посмотреть рекламу и продолжить",g_not:"Подписка не найдена. Сначала вступите в канал.",err:"Ошибка. Попробуйте ещё раз.",paid:"Premium включён!",ep:"сер.",ref:"Пригласите друзей",refd:"+{d} дн. Premium за каждого друга",inv:"Приглашено",share:"Поделиться",mydubs:"🎬 Мои дубляжи",cat:"📺 Каталог",all:"Все",renamePrompt:"Введите новое название:",delConfirm:"Удалить видео?"}};
 let ui=(tg.initDataUnsafe?.user?.language_code==="ru")?"ru":"uz";try{ui=localStorage.getItem("ui")||ui}catch(e){}
 let aud=ui,cfg={},me={},cur=null,curEp=0,selCat="",curPlayKey="";
 const $=id=>document.getElementById(id),t=k=>D[ui][k];
@@ -174,6 +184,7 @@ async function delDub(id){
 }
 
 async function open_(id){
+ overlay(false);
  const [s,db_]=await Promise.all([api("series/"+id),api("banners?pos=detail").catch(()=>[])]);cur=s;
  const langs=[...new Set(s.episodes.flatMap(e=>e.langs))];if(!langs.includes(aud)&&langs.length)aud=langs[0];
  const cat=s.category||s.genre||"";
@@ -187,13 +198,13 @@ async function open_(id){
   <div class="chips">${t("audio")}: ${["uz","ru"].filter(l=>langs.includes(l)).map(l=>`<button class="${l==aud?"on":""}" onclick="aud='${l}';open_(${id})">${l.toUpperCase()}</button>`).join(" ")}</div>
   <h3>${t("eps")}</h3>
   <div class="eps">${Array.from({length:Math.max(s.total,...s.episodes.map(e=>e.ep),0)},(_,i)=>{const n=i+1,e=s.episodes.find(x=>x.ep==n),ok=e&&e.langs.includes(aud);
-  return `<button ${ok?"":"disabled"} onclick="play(${n})">${String(n).padStart(2,"0")}</button>`}).join("")}</div>
+  return `<button ${ok?"":"disabled"} onclick="play(${n})">${e&&e.vip?"👑 ":""}${String(n).padStart(2,"0")}</button>`}).join("")}</div>
   ${bxHTML(db_)}
  </div>`;
 }
 
 /* ===== Pleyer: reklama joylari (boshida/o'rtasida/oxirida/pauza) va tez boshlanish ===== */
-let plan={slots:[]},marks=[],shownMarks={},adBusy=false,srvDur=0,pauseT=0;
+let curFin=null,playSeq=0,plan={slots:[]},marks=[],shownMarks={},adBusy=false,srvDur=0,pauseT=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function overlay(on){$("sp").style.display=on?"flex":"none"}
 
@@ -201,7 +212,7 @@ function runSponsor(spn){return new Promise(res=>{
  const box=$("sx_body"),skip=$("sx_skip"),lab=$("sx_t");box.innerHTML="";skip.style.display="none";skip.textContent="Davom etish ⏭";
  const v=document.createElement("video");v.playsInline=true;v.autoplay=true;v.disablePictureInPicture=true;
  v.setAttribute("controlsList","nodownload noremoteplayback");v.style.cssText="width:100%;height:100%;object-fit:contain;background:#000";
- let t0=0,done=false;const fin=ok=>{if(done)return;done=true;clearInterval(tick);clearTimeout(guard);try{v.pause();v.removeAttribute("src");v.load()}catch(e){}overlay(false);res(ok)};
+ let t0=0,done=false;const fin=ok=>{if(done)return;done=true;if(curFin===fin)curFin=null;clearInterval(tick);clearTimeout(guard);try{v.pause();v.removeAttribute("src");v.load()}catch(e){}overlay(false);res(ok)};
  const tick=setInterval(()=>{if(!t0)return;const el=(Date.now()-t0)/1000;
   lab.textContent=spn.duration?`Reklama · ${Math.max(0,Math.ceil(spn.duration-el))}s`:"Reklama";
   if(Sched.canSkip(el,spn.skip_after))skip.style.display=""},250);
@@ -209,6 +220,7 @@ function runSponsor(spn){return new Promise(res=>{
  v.onplaying=()=>{if(!t0)t0=Date.now()};v.onended=()=>fin(true);v.onerror=()=>fin(false);
  if(spn.link)v.onclick=()=>{try{tg.openLink(spn.link)}catch(e){}};
  skip.onclick=()=>fin(true);
+ if(curFin)curFin(false);curFin=fin;
  box.appendChild(v);overlay(true);v.src=spn.url;v.play().catch(()=>{});
 })}
 
@@ -223,7 +235,8 @@ function runStatic(slot){return new Promise(res=>{
 
 async function runSlot(slot){
  try{
-  if(slot.network==="adsgram"){if(!window.Adsgram)return false;await window.Adsgram.init({blockId:slot.block_id}).show();return true}
+  if(slot.network==="adsgram"){if(!window.Adsgram)return false;
+   await Promise.race([window.Adsgram.init({blockId:slot.block_id}).show(),new Promise((_,rej)=>setTimeout(()=>rej(new Error("adsgram timeout")),90000))]);return true}
   if(slot.network==="video"&&slot.sponsor)return await runSponsor(slot.sponsor);
   if(slot.network==="html"||slot.network==="image")return await runStatic(slot);
  }catch(e){}
@@ -241,16 +254,19 @@ async function runSlotPolicy(slot){
 async function runGroup(list){for(const s of list){if(!(await runSlotPolicy(s)))return false}return true}
 
 async function startPlayer(r,hasNext,playKey){
+ const my=playSeq;      // yopish/boshqa qismni tanlashdan keyin eski reklama zanjiri pleyerni qayta ochmasin
  plan=r.plan||{slots:[]};shownMarks={};marks=Sched.midMarks(plan);srvDur=r.duration||0;adBusy=true;
  hideEnd();$("seek").value=0;
  $("bnext").style.display=hasNext&&hasNextEp()?"":"none";
  curPlayKey=playKey||"";
  const v=$("vid");v.pause();
- $("pl").style.display="flex";$("tc").textContent=`0:00 / ${fmtDur(srvDur)}`;
+ $("pl").style.display="flex";showOv();try{if(tg.requestFullscreen&&!tg.isFullscreen)tg.requestFullscreen()}catch(e){}
+ $("tc").textContent=`0:00 / ${fmtDur(srvDur)}`;
  // Tezlik: video reklama davomida fonda yuklanadi (preload) — reklamadan keyin darrov boshlanadi
  v.preload="auto";v.src=r.url;try{v.load()}catch(e){}
  wm(r.watermark);
  const ok=await runGroup(Sched.slotsAt(plan,"pre"));
+ if(my!==playSeq)return;
  adBusy=false;
  if(!ok){closePl();return}
  v.onloadedmetadata=()=>{
@@ -278,7 +294,7 @@ function updUI(){const v=$("vid"),d=durNow();
 $("seek").addEventListener("input",()=>{seeking=true;const d=durNow();$("tc").textContent=`${fmtDur($("seek").value/1000*d)} / ${fmtDur(d)}`});
 $("seek").addEventListener("change",()=>{const d=durNow(),v=$("vid");if(d)v.currentTime=Math.min(d-0.1,$("seek").value/1000*d);seeking=false;updUI()});
 $("pp").onclick=()=>{const v=$("vid");v.paused?v.play().catch(()=>{}):v.pause()};
-$("stage").addEventListener("click",e=>{if(swiped){swiped=false;return}if(e.target.closest("#endc"))return;const v=$("vid");if(adBusy)return;v.paused?v.play().catch(()=>{}):v.pause()});
+$("stage").addEventListener("click",e=>{if(swiped){swiped=false;return}if(e.target.closest("#endc"))return;const v=$("vid");if(adBusy)return;showOv();v.paused?v.play().catch(()=>{}):v.pause()});
 let ty0=0;
 $("stage").addEventListener("touchstart",e=>{ty0=e.touches[0].clientY},{passive:true});
 $("stage").addEventListener("touchend",e=>{const dy=ty0-(e.changedTouches[0]||{clientY:ty0}).clientY;
@@ -312,17 +328,66 @@ $("vid").addEventListener("pause",()=>{clearTimeout(pauseT);if(adBusy||$("vid").
  const ps=Sched.slotsAt(plan,"pause").filter(s=>s.network==="html"||s.network==="image");
  if(ps.length)pauseT=setTimeout(async()=>{if(!$("vid").paused||adBusy)return;adBusy=true;await runStatic(ps[0]);adBusy=false},(ps[0].after_sec||5)*1000)});
 $("vid").addEventListener("play",()=>clearTimeout(pauseT));
+const SPEEDS=[1,1.25,1.5,2,0.75];let spdI=0;
+try{const sv=parseFloat(localStorage.getItem("spd")||"1");const i=SPEEDS.indexOf(sv);if(i>=0)spdI=i}catch(e){}
+function applySpeed(){const v=$("vid");try{v.playbackRate=SPEEDS[spdI];v.defaultPlaybackRate=SPEEDS[spdI]}catch(e){}$("spd").textContent=SPEEDS[spdI]+"x"}
+$("spd").onclick=e=>{e.stopPropagation();spdI=(spdI+1)%SPEEDS.length;try{localStorage.setItem("spd",String(SPEEDS[spdI]))}catch(er){}applySpeed();showOv()};
+$("fs").onclick=e=>{e.stopPropagation();try{tg.isFullscreen?tg.exitFullscreen():tg.requestFullscreen()}catch(er){}showOv()};
+let ovT=0;
+function showOv(){const o=$("ov");o.classList.remove("hid");clearTimeout(ovT);ovT=setTimeout(()=>{if(!$("vid").paused)o.classList.add("hid")},3000)}
+$("ov").addEventListener("click",e=>e.stopPropagation());
+$("vid").addEventListener("play",()=>showOv());
+$("vid").addEventListener("pause",()=>{clearTimeout(ovT);$("ov").classList.remove("hid")});
+$("vid").addEventListener("loadedmetadata",()=>{const v=$("vid");applySpeed();v.style.objectFit=(v.videoHeight>v.videoWidth)?"cover":"contain"});
 function seekBy(sec){const v=$("vid"),d=Sched.bestDuration(v.duration,srvDur);if(d)v.currentTime=Math.max(0,Math.min(d,v.currentTime+sec))}
-async function play(n,pass){
+let lastPlayAt=0;
+function gateChoose(r){return new Promise(res=>{
+ const el=$("gate"),b=$("gate_b"),G=r.gate||{methods:[]},has=m=>G.methods.includes(m);
+ const done=v=>{el.style.display="none";res(v)};
+ let h=`<h3>${t("gate_t")}</h3><p class="mut">${G.vip?t("vip_d"):t("gate_d")}</p>`;
+ if(has("sub"))h+=`<button class="gb" id="g_sub">📢 ${t("g_sub")}</button><button id="g_chk">✅ ${t("g_chk")}</button>`;
+ if(has("ad")&&r.sponsor)h+=`<button class="gb" id="g_ad">🎬 ${t("g_ad")}</button>`;
+ if(has("pay"))h+=`<button id="g_pay">⭐ ${t("g_pay")}</button>`;
+ h+=`<button id="g_x">${t("close")}</button>`;
+ b.innerHTML=h;el.style.display="flex";
+ const on=(id,f)=>{const e=$(id);if(e)e.onclick=f};
+ on("g_x",()=>done(null));
+ on("g_pay",()=>done({pay:true}));
+ on("g_sub",()=>{try{tg.openTelegramLink(G.channel)}catch(e){window.open(G.channel,"_blank")}});
+ on("g_chk",()=>done({again:true}));
+ on("g_ad",async()=>{
+  el.style.display="none";
+  if(!(await runSponsor(r.sponsor))){tg.showAlert(t("err"));el.style.display="flex";return}
+  let d=null;for(let a=0;a<12&&!d;a++){try{d=await api("ad_done",{ad_token:r.ad_token})}catch(e){await sleep(1000)}}
+  if(!d){tg.showAlert(t("err"));el.style.display="flex";return}
+  done({pass:d.pass});
+ });
+})}
+async function play(n,pass,force,retry){
+ if(!pass&&!force&&Date.now()-lastPlayAt<700)return;lastPlayAt=Date.now();      // qo'sh bosishdan himoya
+ const g=++playSeq;
+ if(curFin)curFin(false);
  try{
   let r=null;
   if(pref&&pref.ep===n&&pref.r&&!pass){r=pref.r}
   pref=null;try{const nv=$("nv");nv.removeAttribute("src");nv.load()}catch(e){}
   if(!r)r=await api("play",{series:cur.id,ep:n,lang:aud,pass:pass||""});
+  if(g!==playSeq)return;
+  if(r.locked&&r.gate){          // ko'rish eshigi: Premium | kanalga obuna | reklama
+   if(retry)tg.showAlert(t("g_not"));
+   const c=await gateChoose(r);
+   if(g!==playSeq)return;
+   if(!c)return;
+   if(c.pay){premium();return}
+   if(c.pass)return play(n,c.pass);
+   return play(n,"",true,true);
+  }
   if(r.locked){          // server: sponsor ko'rilmaguncha video manzili berilmaydi
-   if(!(await runSponsor(r.sponsor))){tg.showAlert(t("err"));return}
+   if(!(await runSponsor(r.sponsor))){if(g===playSeq)tg.showAlert(t("err"));return}
+   if(g!==playSeq)return;
    let d=null;for(let a=0;a<12&&!d;a++){try{d=await api("ad_done",{ad_token:r.ad_token})}catch(e){await sleep(1000)}}
    if(!d){tg.showAlert(t("err"));return}
+   if(g!==playSeq)return;
    return play(n,d.pass);
   }
   curEp=n;await startPlayer(r,true,`ep_${cur.id}_${n}_${aud}`);
@@ -331,7 +396,7 @@ async function play(n,pass){
 async function playDub(id){try{cur=null;const r=await api("play_dub",{id});await startPlayer(r,false,`dub_${id}`)}catch(e){tg.showAlert(t("err"))}}
 let wmT;function wm(txt){const w=$("wm");w.textContent=txt;clearInterval(wmT);
  const mv=()=>{w.style.left=Math.random()*70+"%";w.style.top=(10+Math.random()*60)+"%"};mv();wmT=setInterval(mv,4000)}
-function closePl(){clearTimeout(pauseT);hideEnd();pref=null;try{$("nv").removeAttribute("src")}catch(e){}savePos();const v=$("vid");v.pause();v.removeAttribute("src");v.load();$("pl").style.display="none";overlay(false);clearInterval(wmT)}
+function closePl(){playSeq++;adBusy=false;try{if(tg.isFullscreen)tg.exitFullscreen()}catch(e){}if(curFin)curFin(false);clearTimeout(pauseT);hideEnd();pref=null;try{$("nv").removeAttribute("src")}catch(e){}savePos();const v=$("vid");v.pause();v.removeAttribute("src");v.load();$("pl").style.display="none";overlay(false);clearInterval(wmT)}
 function nextEp(){if(cur&&hasNextEp())play(curEp+1)}
 function prevEp(){if(cur&&curEp>1&&hasEp(curEp-1))play(curEp-1)}
 $("vid").addEventListener("ended",async()=>{
@@ -345,11 +410,26 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden){savePos();
 ["contextmenu","dragstart","selectstart"].forEach(ev=>document.addEventListener(ev,e=>{if(e.target.closest&&e.target.closest("#pl,#sp"))e.preventDefault()}));
 document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&["s","u","p"].includes(e.key.toLowerCase()))e.preventDefault()});
 
-async function premium(){nav(2);me=await api("me");let rf={link:"",count:0,days:0};try{rf=await api("ref")}catch(e){}
+let cardI=null;
+function cardPay(plan){
+ const c=cardI&&cardI.plans&&cardI.plans[plan];if(!c)return;
+ const el=$("gate"),b=$("gate_b");
+ b.innerHTML=`<h3>💳 ${t("card_t")}</h3><p class="mut">${t("card_hint")}</p>
+ <div class="card"><small class="mut">${t("card_n")}</small><div class="price" id="cd_n" style="letter-spacing:1px">${esc(cardI.number)}</div>
+ ${cardI.holder?`<small class="mut">${esc(cardI.holder)}</small>`:""}
+ <div style="margin-top:8px"><small class="mut">${t("card_sum")}</small><div class="price">${c.sum.toLocaleString("ru-RU")} ${t("som")}</div></div></div>
+ <button id="cd_c">📋 ${t("card_copy")}</button><button class="gb" id="cd_s">📤 ${t("card_send")}</button><button id="cd_x">${t("close")}</button>`;
+ el.style.display="flex";
+ $("cd_x").onclick=()=>{el.style.display="none"};
+ $("cd_c").onclick=()=>{try{navigator.clipboard.writeText(cardI.raw).then(()=>tg.showAlert(t("card_copied")))}catch(e){tg.showAlert(cardI.raw)}};
+ $("cd_s").onclick=()=>{el.style.display="none";try{tg.openTelegramLink(`https://t.me/${cardI.bot}?start=pay_${plan}`)}catch(e){window.open(`https://t.me/${cardI.bot}?start=pay_${plan}`,"_blank")}};
+}
+async function premium(){nav(2);me=await api("me");try{cardI=await api("card")}catch(e){cardI=null}let rf={link:"",count:0,days:0};try{rf=await api("ref")}catch(e){}
  $("v").innerHTML=`<div class="pad"><h2>⭐ Premium</h2><p class="mut">${t("noads")}</p>
  ${me.premium?`<div class="card">${t("active")}${new Date(me.until*1000).toLocaleDateString()}</div>`:""}
  ${Object.entries(cfg.plans||{}).map(([k,p])=>`<div class="card"><b>${t(k)||k}</b><div class="price">${p.stars} ⭐</div>
- <small class="mut">${p.days} ${ui=="ru"?"дн.":"kun"}</small><button class="gb" onclick="buy('${k}')">${t("stars")}</button></div>`).join("")}
+ <small class="mut">${p.days} ${ui=="ru"?"дн.":"kun"}</small><button class="gb" onclick="buy('${k}')">${t("stars")}</button>
+ ${cardI&&cardI.plans&&cardI.plans[k]?`<button onclick="cardPay('${k}')">💳 ${t("g_card")} · ${cardI.plans[k].sum.toLocaleString("ru-RU")} ${t("som")}</button>`:""}</div>`).join("")}
  <div class="card"><b>🎁 ${t("ref")}</b><p class="mut">${t("refd").replace("{d}",rf.days)}</p>
  <p class="mut">${t("inv")}: ${rf.count}</p>
  <button class="gb" onclick="tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent('${rf.link}'))">${t("share")}</button></div></div>`}
@@ -516,7 +596,7 @@ async function chunkUpload(fi,tag,setStatus){
     const r=await fetch(`/api/admin/upload/chunk?up=${up}&off=${off}&total=${fi.size}`,{method:"POST",headers:{"X-Init-Data":tg.initData,"Content-Type":"application/octet-stream"},body:fi.slice(off,end)});
     if(r.ok){off=(await r.json()).size;ok=true}
     else if(r.status===409){off=+(await r.json()).detail||0;ok=true}
-    else if([401,403,413].includes(r.status)){throw new Error("HTTP "+r.status)}
+    else if([401,403,413,507].includes(r.status)){let d="";try{d=(await r.json()).detail||""}catch(e){}throw new Error("HTTP "+r.status+(d?" — "+d:""))}
     else{lastErr="HTTP "+r.status;await sleep(Sched.retryDelay(a))}
    }catch(e){if(String(e.message).startsWith("HTTP"))throw e;lastErr=e.message;await sleep(Sched.retryDelay(a))}
   }

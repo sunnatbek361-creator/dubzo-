@@ -45,6 +45,7 @@ ADMIN_CAP = r"^\s*(\d+)\s+(\d+)\s+(uz|ru)\s+(raw|dub|dubonly)\s*$"
 
 class S(StatesGroup):
     request = State()
+    receipt = State()      # karta orqali to'lov: chek kutilmoqda
 
 
 Job = runner.Job  # bot ham, web yuklash ham shu navbatdan foydalanadi
@@ -59,10 +60,7 @@ def _valid_webapp_url() -> str:
 
 
 def menu(lang: str, uid: int | None = None) -> ReplyKeyboardMarkup:
-    rows = []
-    url = _valid_webapp_url()
-    if url:
-        rows.append([KeyboardButton(text=t(lang, "btn_app"), web_app=WebAppInfo(url=url))])
+    rows = []        # "Dubzo ilovasi" tugmasi bu yerda yo'q: Mini App chat menyu tugmasi va xush kelibsiz xabaridagi tugma orqali ochiladi
     if uid is None or cfg.dub_allowed(uid):
         rows.append([KeyboardButton(text=t(lang, "btn_dub")), KeyboardButton(text=t(lang, "btn_req"))])
     else:
@@ -125,11 +123,73 @@ async def start(m: Message, state: FSMContext, command: CommandObject, bot: Bot)
                     await bot.send_message(inviter, t(L(inviter), "ref_reward", days=days))
                 except Exception:
                     pass
+    if arg.startswith("pay_") and db.get_lang(uid):
+        return await _ask_receipt(m, state, arg[4:])
     if db.get_lang(uid):
         lang = L(uid)
         await send_welcome(m, lang, uid)
     else:
         await m.answer(t("uz", "choose_lang"), reply_markup=lang_kb())
+
+
+def _tr(uid: int, uz: str, ru: str) -> str:
+    return ru if L(uid) == "ru" else uz
+
+
+async def _ask_receipt(m: Message, state: FSMContext, plan: str):
+    uid = m.from_user.id
+    card, pl = cfg.card_info(), cfg.plans()
+    if not card or plan not in card["prices"] or plan not in pl:
+        return await m.answer(_tr(uid, "Karta orqali to'lov hozircha o'chirilgan.", "Оплата картой сейчас отключена."))
+    if len(db.pending_payments(uid)) >= 3:
+        return await m.answer(_tr(uid, "Sizda tekshirilayotgan to'lovlar ko'p. Admin javobini kuting.",
+                                  "У вас много платежей на проверке. Дождитесь ответа админа."))
+    await state.set_state(S.receipt)
+    await state.update_data(plan=plan)
+    amount = card["prices"][plan]
+    await m.answer(_tr(uid,
+        f"💳 Karta: {cfg.fmt_card(card['number'])}\n{card['holder']}\nSumma: {amount:,} so'm ({pl[plan][0]} kun Premium)\n\n"
+        "To'lovni qiling va chekni (rasm/skrinshot) shu yerga yuboring. Bekor qilish: /cancel",
+        f"💳 Карта: {cfg.fmt_card(card['number'])}\n{card['holder']}\nСумма: {amount:,} сум ({pl[plan][0]} дн. Premium)\n\n"
+        "Оплатите и отправьте чек (фото/скриншот) сюда. Отмена: /cancel").replace(",", " "))
+
+
+@dp.message(Command("cancel"), StateFilter(S.receipt))
+async def receipt_cancel(m: Message, state: FSMContext):
+    await state.clear()
+    await m.answer(_tr(m.from_user.id, "Bekor qilindi.", "Отменено."))
+
+
+@dp.message(StateFilter(S.receipt), F.photo | F.document)
+async def receipt_got(m: Message, state: FSMContext, bot: Bot):
+    uid = m.from_user.id
+    plan = (await state.get_data()).get("plan")
+    card, pl = cfg.card_info(), cfg.plans()
+    if m.document and not (m.document.mime_type or "").startswith(("image/", "application/pdf")):
+        return await m.answer(_tr(uid, "Chekni rasm yoki PDF qilib yuboring.", "Отправьте чек картинкой или PDF."))
+    if not card or plan not in card["prices"] or plan not in pl:
+        await state.clear()
+        return await m.answer(_tr(uid, "To'lov rejimi o'zgargan. Mini ilovadan qaytadan tanlang.",
+                                  "Режим оплаты изменился. Выберите заново в мини-приложении."))
+    fid = m.photo[-1].file_id if m.photo else m.document.file_id
+    amount, days = card["prices"][plan], pl[plan][0]
+    pid = db.add_payment(uid, plan, days, amount, fid)
+    await state.clear()
+    await m.answer(_tr(uid, f"✅ Chek qabul qilindi (№{pid}). Admin tekshirgach Premium yoqiladi.",
+                       f"✅ Чек принят (№{pid}). После проверки админом Premium будет включён."))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"pp:ok:{pid}"),
+        InlineKeyboardButton(text="❌ Rad etish", callback_data=f"pp:no:{pid}")]])
+    cap = (f"💳 To'lov №{pid}\nFoydalanuvchi: {uid} @{m.from_user.username or '-'}\n"
+           f"Reja: {plan} ({days} kun)\nSumma: {amount} so'm")
+    for a in cfg.admins():
+        try:
+            if m.photo:
+                await bot.send_photo(a, fid, caption=cap, reply_markup=kb)
+            else:
+                await bot.send_document(a, fid, caption=cap, reply_markup=kb)
+        except Exception:
+            logging.warning("admin %s ga chek yuborilmadi", a, exc_info=True)
 
 
 @dp.message(Command("ref"))
@@ -446,6 +506,13 @@ async def _fix_library_startup():
         logging.info("webvideo: kutubxona tekshirildi %s", st)
     except Exception:
         logging.exception("webvideo kutubxona tuzatish xatosi")
+    # Fayli yo'qolgan (masalan, Volume yo'q joyda qayta ishga tushgan) qismlarni zaxira kanaldan tiklash
+    try:
+        r = await library.restore_missing(runner.bot)
+        if any(r.values()):
+            logging.info("zaxiradan tiklash: %s", r)
+    except Exception:
+        logging.exception("zaxiradan tiklash xatosi")
 
 
 @dp.message(Command("fixvideos"), IsAdmin())

@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import threading
 import sys
@@ -250,6 +251,53 @@ def dub_system_prompt(target: str) -> str:
     )
 
 
+def _extract_json(text: str):
+    """Model javobidan JSON'ni ajratadi (``` bloklar yoki ortiqcha matn bo'lsa ham)."""
+    t = re.sub(r"^```(?:json)?|```\s*$", "", (text or "").strip(), flags=re.M).strip()
+    try:
+        return json.loads(t)
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(t):
+        if ch in "{[":
+            try:
+                return dec.raw_decode(t[i:])[0]
+            except ValueError:
+                continue
+    raise ValueError("JSON topilmadi")
+
+
+async def _groq_json(session: aiohttp.ClientSession, key: str, payload: dict):
+    """Groq chat → JSON. 400 'Failed to validate JSON' (gpt-oss ba'zan shunday beradi) bo'lsa: javobdagi
+    `failed_generation` dan o'qiymiz, bo'lmasa JSON-rejimsiz qayta urinamiz."""
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    p = dict(payload)
+    if "gpt-oss" in str(p.get("model", "")):
+        p.setdefault("reasoning_effort", "low")        # fikrlash tokenlari javobni kesib tashlamasin
+    p.setdefault("max_completion_tokens", 8192)
+    for attempt in (0, 1):
+        async with session.post(GROQ_CHAT_URL, headers=headers, json=p) as r:
+            body = await r.text()
+            status = r.status
+        if status == 200:
+            return _extract_json(json.loads(body)["choices"][0]["message"]["content"])
+        if status == 400 and "json" in body.lower():
+            try:
+                fg = json.loads(body)["error"].get("failed_generation")
+            except Exception:
+                fg = None
+            if fg:
+                try:
+                    return _extract_json(fg)
+                except ValueError:
+                    pass
+            if attempt == 0 and "response_format" in p:
+                p = {k: v for k, v in p.items() if k != "response_format"}
+                continue
+        raise RuntimeError(f"Groq LLM {status}: {body[:200]}")
+
+
 async def _groq_llm_chunk(
     session: aiohttp.ClientSession,
     key: str,
@@ -271,13 +319,7 @@ async def _groq_llm_chunk(
             {"role": "user", "content": json.dumps(user_obj, ensure_ascii=False)},
         ],
     }
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    async with session.post(GROQ_CHAT_URL, headers=headers, json=payload) as r:
-        if r.status != 200:
-            raise RuntimeError(f"Groq LLM {r.status}: {(await r.text())[:200]}")
-        data = await r.json()
-    content = data["choices"][0]["message"]["content"]
-    parsed = json.loads(content)
+    parsed = await _groq_json(session, key, payload)
     items = parsed.get("translations") if isinstance(parsed, dict) else parsed
     if not isinstance(items, list):
         raise ValueError("LLM JSON format mismatch")
@@ -322,8 +364,8 @@ def _groq_translate(
             for model in models:
                 try:
                     out: list[tuple[str, str | None, str | None]] = []
-                    for start in range(0, len(texts), 40):
-                        end = min(start + 40, len(texts))
+                    for start in range(0, len(texts), 25):
+                        end = min(start + 25, len(texts))
                         chunk = []
                         for j in range(end - start):
                             idx = start + j
@@ -462,12 +504,7 @@ def shorten_long_lines(texts: list[str], budgets: list[float], target: str) -> l
                         "messages": [{"role": "system", "content": sys_prompt},
                                      {"role": "user", "content": json.dumps({"lines": items}, ensure_ascii=False)}],
                     }
-                    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-                    async with sess.post(GROQ_CHAT_URL, headers=headers, json=payload) as r:
-                        if r.status != 200:
-                            raise RuntimeError(f"Groq LLM {r.status}: {(await r.text())[:160]}")
-                        data = await r.json()
-                    parsed = json.loads(data["choices"][0]["message"]["content"])
+                    parsed = await _groq_json(sess, key, payload)
                     arr = parsed.get("lines") if isinstance(parsed, dict) else parsed
                     return {int(x["i"]): str(x["t"]).strip() for x in arr if isinstance(x, dict) and "i" in x and "t" in x}
                 except Exception as e:  # keyingi modelga o'tamiz
@@ -990,7 +1027,7 @@ def _write_silence_wav(path: Path, dur_s: float):
 
 FIT_SPEEDUP = 1.30       # odatiy eng katta tezlatish (undan tezi robotga o'xshaydi)
 FIT_SPEEDUP_MAX = 1.55   # faqat qator juda uzun bo'lib qolganda
-FIT_OVERRUN = 0.45       # slotdan oshish mumkin bo'lgan vaqt (soniya): keyingi qator biroz kechikadi, so'z kesilmaydi
+FIT_OVERRUN = 0.30       # slotdan oshish mumkin bo'lgan vaqt (soniya): keyingi qator biroz kechikadi, so'z kesilmaydi
 
 
 def fit_clip(mp3: Path | None, speech_dur: float, max_slot: float, wd: Path, i: int) -> Path:
@@ -1017,18 +1054,43 @@ def fit_clip(mp3: Path | None, speech_dur: float, max_slot: float, wd: Path, i: 
         if dur / factor > soft_limit:
             factor = min(dur / soft_limit, FIT_SPEEDUP_MAX)  # favqulodda holat
         limit = soft_limit
-    filters = []
-    if factor > 1.03:
-        filters.append(tempo_filter(factor))
+    fade_out = ""
     eff_dur = min(dur / factor, limit)
     if eff_dur > 0.08:
-        filters.append(f"afade=t=out:st={max(eff_dur - 0.03, 0):.3f}:d=0.03")
+        fade_out = f"afade=t=out:st={max(eff_dur - 0.03, 0):.3f}:d=0.03"
+    fade_in = "afade=t=in:d=0.008"            # klip boshidagi "tiq" (click) ni yo'qotadi
 
-    cmd = ["ffmpeg", "-y", "-i", str(src), "-ar", str(SR), "-ac", "1"]
-    if filters:
-        cmd += ["-filter:a", ",".join(filters)]
-    run(cmd + ["-t", f"{limit:.3f}", str(out)])
+    def render(stretch: str) -> None:
+        filters = ([stretch] if stretch else []) + [fade_in] + ([fade_out] if fade_out else [])
+        run(["ffmpeg", "-y", "-i", str(src), "-ar", str(SR), "-ac", "1", "-filter:a", ",".join(filters),
+             "-t", f"{limit:.3f}", str(out)])
+
+    if factor > 1.03:
+        # rubberband (formantni saqlaydi) atempo'dan toza eshitiladi (titrash/"suvli" ovoz kamayadi); yo'q bo'lsa atempo
+        if _has_rubberband():
+            try:
+                render(f"rubberband=tempo={factor:.4f}:formant=preserved:transients=smooth")
+                return out
+            except Exception:
+                logging.warning("rubberband ishlamadi, atempo'ga o'tildi", exc_info=True)
+        render(tempo_filter(factor))
+    else:
+        render("")
     return out
+
+
+_RB: bool | None = None
+
+
+def _has_rubberband() -> bool:
+    global _RB
+    if _RB is None:
+        try:
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20)
+            _RB = "rubberband" in r.stdout
+        except Exception:
+            _RB = False
+    return _RB
 
 
 def _write_silence(w: wave.Wave_write, frames: int):

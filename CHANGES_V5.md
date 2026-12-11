@@ -35,3 +35,21 @@
 - Testlar: 211 ta (`tests/test_v6.py` yangilari: fuzziya, bo'lak tasnifi, VoiceLab bosqichlari, kirish/banner, haqiqiy ffmpeg bilan moov-oxirida → tuzatish).
 
 **Sinalmagan (haqiqiy muhitsiz):** Gemini audio/VoiceLab/Gapi/ElevenLabs jonli javoblari, pleyerning Telegram WebView'dagi (iOS/Android) ishlashi, avto-keyingi qism va surish, botdagi tugmalar oqimi (aiogram bu muhitda o'rnatilmagan — faqat sintaksis/nomlar tekshirilgan).
+
+## v5.3 — zaxiradan tiklash
+
+- `/restore` — zaxira `.db` faylini botga yuboring va izohiga `/restore` yozing (yoki faylga javob sifatida). Baza tekshiriladi (butunlik, Dubzo jadvallari) va joriy bazaga to'liq tiklanadi: sozlamalar, saqlangan kalitlar, foydalanuvchilar/premium, seriallar, qismlar, ovoz xaritasi. Eski tunnel manzili platforma manzili bilan almashtiriladi, video yo'llari `STORAGE_DIR` ga moslanadi.
+- `/restorevideos` — zaxira kanalidagi `file_id` orqali yo'qolgan videolarni qayta yuklaydi (Bot API chegarasi: 20 MB gacha).
+- Baza faylida videolarning o'zi YO'Q — faqat yozuvlar.
+
+## v5.4
+- Reply-klaviaturadagi "📱 Dubzo ilovasi" tugmasi olib tashlandi (ilova menyu tugmasi va xush kelibsiz xabaridagi inline tugma orqali ochiladi).
+- Groq JSON xatosi (400 "Failed to validate JSON") bardoshli qilindi: `reasoning_effort=low`, `failed_generation` dan JSON olish, `response_format`siz qayta urinish; bo'lak 40→25. Qisqartirish ishlagani uchun dublyaj ovozi oldin/keyin kelishi kamayadi.
+- Gemini kaliti `AIza…` (AI Studio) formatida bo'lmasa, 404 xatosiga aniq tushuntirish qo'shildi.
+- Sponsor video yuklash: disk joyi tekshiruvi (507 + aniq xabar), og'ir tayyorlash fonda, Adsgram 90 s timeout.
+- Mini ilova: tez bosishda/yopishda eski `play` zanjiri pleyerni qayta ochmaydi (qism tanlash tugmalari "qotib qolishi" tuzatildi).
+- Joy tejash: yangi qism/dublyaj/reklama videolari 720p CRF27 gacha siqiladi (`store_compress`, standart yoqilgan); `/compress` (mavjudlarini fonda siqish), `/disk` (Volume holati).
+- Dublyaj ovozi: rubberband (formant saqlanadi) bo'lsa — titrash kamayadi, bo'lmasa atempo; klip boshida fade-in; `FIT_OVERRUN` 0.30.
+- Zaxira kanaldan avtomatik tiklash (`library.restore_missing`): ishga tushganda va `/restorevideos`. Adashmaslik: bir xil file_id takrorlansa o'tkaziladi, davomiylik mos kelmasa o'chiriladi. Kanaldagi har xabar `🆔 DZ-s<serial>-e<qism>-<til>` yorlig'iga ega.
+- 👑 Faqat-Premium qismlar: `/vip <serial> <qism|all> <on|off>`; Mini ilovada 👑 belgisi; server obuna/reklama bilan o'tkazmaydi.
+- Karta orqali to'lov: `/card <raqam> | <ega>`, `/cardprice <reja> <so'm>`; mini ilova → Premium → 💳; foydalanuvchi chekni botga yuboradi, adminlarga ✅/❌ tugmali xabar boradi (bir marta hal qilinadi), tasdiqlansa Premium yoqiladi. `/payments` — kutilayotganlar.

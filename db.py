@@ -7,8 +7,7 @@ _lock = threading.Lock()
 DB_PATH = os.getenv("DB_PATH", "dubzo.db")
 _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 _conn.row_factory = sqlite3.Row
-_conn.executescript(
-    """
+_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, lang TEXT, premium_until INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS requests(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT,
@@ -29,6 +28,9 @@ CREATE TABLE IF NOT EXISTS episodes(
 CREATE TABLE IF NOT EXISTS dubs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT,
   target TEXT, mode TEXT, path TEXT, duration REAL DEFAULT 0, created INTEGER);
+CREATE TABLE IF NOT EXISTS payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, plan TEXT, days INTEGER, amount INTEGER,
+  status TEXT DEFAULT 'wait', file_id TEXT DEFAULT '', created INTEGER, decided INTEGER DEFAULT 0, admin_id INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS tts_voice_map(
   scope TEXT, speaker TEXT, voice_ref TEXT, gender TEXT, confidence REAL DEFAULT 0,
   source TEXT DEFAULT 'auto', updated INTEGER, PRIMARY KEY(scope, speaker));
@@ -36,23 +38,36 @@ CREATE TABLE IF NOT EXISTS tts_usage(
   day TEXT, provider TEXT, ok INTEGER DEFAULT 0, fail INTEGER DEFAULT 0, chars INTEGER DEFAULT 0,
   PRIMARY KEY(day, provider));
 """
-)
-for _sql in (
+_MIGRATIONS = (
     "ALTER TABLE users ADD COLUMN premium_until INTEGER DEFAULT 0",
     "ALTER TABLE series ADD COLUMN category TEXT DEFAULT ''",
     "ALTER TABLE series ADD COLUMN poster TEXT DEFAULT ''",
     "ALTER TABLE episodes ADD COLUMN duration REAL DEFAULT 0",
-):
-    try:  # eski bazalar uchun
-        _conn.execute(_sql)
-    except sqlite3.OperationalError:
-        pass
+    "ALTER TABLE series ADD COLUMN poster_fid TEXT DEFAULT ''",
+    "ALTER TABLE series ADD COLUMN meta_sig TEXT DEFAULT ''",
+    "ALTER TABLE episodes ADD COLUMN premium_only INTEGER DEFAULT 0",
+)
+
+
+def _migrate():
+    """Jadvallarni yaratadi va eski bazalarni yangilaydi (qayta chaqirish xavfsiz)."""
+    _conn.executescript(_SCHEMA)
+    for sql in _MIGRATIONS:
+        try:  # eski bazalar uchun
+            _conn.execute(sql)
+        except sqlite3.OperationalError:
+            pass
+    _conn.commit()
+
+
+_migrate()
 
 
 def _x(sql, args=(), mode=None):
     with _lock:
         cur = _conn.execute(sql, args)
-        r = cur.fetchone() if mode == "one" else cur.fetchall() if mode == "all" else cur.lastrowid
+        r = (cur.fetchone() if mode == "one" else cur.fetchall() if mode == "all"
+             else cur.rowcount if mode == "rowcount" else cur.lastrowid)
         _conn.commit()
         return r
 
@@ -190,6 +205,10 @@ def list_series():
                  FROM series s ORDER BY s.id DESC""", mode="all")
 
 
+def set_series_backup(sid, poster_fid: str, sig: str):
+    _x("UPDATE series SET poster_fid=?, meta_sig=? WHERE id=?", (poster_fid, sig, sid))
+
+
 def get_series(sid):
     return _x("SELECT * FROM series WHERE id=?", (sid,), "one")
 
@@ -218,7 +237,7 @@ def set_dub_duration(did, duration):
 
 
 def episodes_of(sid):
-    return _x("SELECT id,ep,lang FROM episodes WHERE series_id=? ORDER BY ep", (sid,), "all")
+    return _x("SELECT id,ep,lang,premium_only FROM episodes WHERE series_id=? ORDER BY ep", (sid,), "all")
 
 
 def get_episode(sid, ep, lang):
@@ -373,3 +392,66 @@ def tts_usage_chars_today(provider):
 def tts_usage_summary(days=7):
     rows = _x("SELECT day,provider,ok,fail,chars FROM tts_usage ORDER BY day DESC, provider LIMIT ?", (days * 12,), "all")
     return [(r["day"], r["provider"], r["ok"], r["fail"], r["chars"]) for r in rows]
+
+
+# --- zaxira nusxadan tiklash ---
+def delete_setting(key):
+    _x("DELETE FROM settings WHERE key=?", (key,))
+
+
+def set_episode_path(eid, path):
+    _x("UPDATE episodes SET path=? WHERE id=?", (path, eid))
+
+
+def restore_from(path: str) -> dict:
+    """Dubzo zaxira bazasini (SQLite) joriy bazaga to'liq tiklaydi. Avval tekshiradi: butunlik + kerakli jadvallar.
+    Joriy ulanish ichiga yoziladi (fayl almashtirilmaydi), shuning uchun bot to'xtamaydi."""
+    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        try:
+            ok = src.execute("PRAGMA integrity_check").fetchone()[0]
+            tabs = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        except sqlite3.DatabaseError:
+            raise ValueError("bu SQLite fayli emas yoki buzilgan") from None
+        if ok != "ok":
+            raise ValueError("baza buzilgan (integrity_check)")
+        if not {"settings", "series", "episodes"} <= tabs:
+            raise ValueError("bu Dubzo bazasi emas")
+        with _lock:
+            src.backup(_conn)
+            _migrate()
+        return {t: _x(f"SELECT COUNT(*) c FROM {t}", (), "one")["c"]
+                for t in ("users", "series", "episodes", "settings") if t in tabs}
+    finally:
+        src.close()
+
+
+# ---------- faqat-premium qismlar ----------
+def set_premium_only(sid: int, ep: int | None, flag: bool) -> int:
+    """ep=None: serialning hamma qismlari. Qaytaradi: o'zgargan qatorlar soni."""
+    if ep is None:
+        return _x("UPDATE episodes SET premium_only=? WHERE series_id=?", (1 if flag else 0, sid), "rowcount")
+    return _x("UPDATE episodes SET premium_only=? WHERE series_id=? AND ep=?", (1 if flag else 0, sid, ep), "rowcount")
+
+
+# ---------- karta orqali to'lov (chek -> admin tasdiqlaydi) ----------
+def add_payment(uid: int, plan: str, days: int, amount: int, file_id: str = "") -> int:
+    return _x("INSERT INTO payments(user_id,plan,days,amount,file_id,created) VALUES(?,?,?,?,?,?)",
+              (uid, plan, int(days), int(amount), file_id, int(time.time())), "lastrowid")
+
+
+def get_payment(pid: int):
+    return _x("SELECT * FROM payments WHERE id=?", (pid,), "one")
+
+
+def pending_payments(uid: int | None = None):
+    if uid is None:
+        return _x("SELECT * FROM payments WHERE status='wait' ORDER BY id", (), "all")
+    return _x("SELECT * FROM payments WHERE status='wait' AND user_id=? ORDER BY id", (uid,), "all")
+
+
+def decide_payment(pid: int, status: str, admin_id: int) -> bool:
+    """Atomik: faqat 'wait' holatidagi to'lov bir marta hal qilinadi (ikki admin bir vaqtda bossa ham)."""
+    n = _x("UPDATE payments SET status=?,decided=?,admin_id=? WHERE id=? AND status='wait'",
+           (status, int(time.time()), admin_id, pid), "rowcount")
+    return bool(n)

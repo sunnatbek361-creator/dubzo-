@@ -15,6 +15,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 import cloud_dub
 import config as cfg
 import db
+import library
 import pipeline
 import runner
 import tunnel
@@ -70,7 +71,7 @@ HELP = """🛠 Admin buyruqlari
 /set dub_langs uz — foydalanuvchi dublyaj tillari (uz yoki uz,ru)
 
 /newseries, /series, /delseries ID, /delepisode ID
-/backup, /requests, /done ID, /stats"""
+/backup, /restore (zaxira .db ni tiklash), /restorevideos, /disk, /compress, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
 
 
 def _panel_kb() -> InlineKeyboardMarkup:
@@ -360,6 +361,7 @@ async def admin_save_series_edit(m: Message, state: FSMContext):
     val = m.text.strip()
     if field in ("title_uz", "title_ru", "genre", "category", "desc_uz", "desc_ru"):
         db.update_series(sid, **{field: val})
+        library.schedule_series_backup(sid)
     await state.clear()
     txt, kb = _series_one_view(sid)
     await m.answer(f"✅ Yangilandi!\n\n{txt}", reply_markup=kb, parse_mode="HTML")
@@ -380,6 +382,7 @@ async def admin_save_poster(m: Message, state: FSMContext, bot: Bot):
             Path(s["poster"]).unlink(missing_ok=True)
     await bot.download(m.photo[-1].file_id, destination=str(dest))
     db.update_series(sid, poster=str(dest))
+    library.schedule_series_backup(sid)
     await state.clear()
     txt, kb = _series_one_view(sid)
     await m.answer(f"✅ Poster saqlandi!\n\n{txt}", reply_markup=kb, parse_mode="HTML")
@@ -753,6 +756,244 @@ async def deladmin(m: Message, command: CommandObject):
 async def stats(m: Message):
     s = db.stats()
     await m.answer("\n".join(f"{k}: {v}" for k, v in s.items()))
+
+
+
+def _restore_fixups() -> list[str]:
+    """Tiklangan bazani joriy muhitga moslaydi: eski Mini App manzili (tunnel) o'rniga platforma manzili,
+    va video yo'llari (storage/... → STORAGE_DIR/...)."""
+    notes = []
+    platform = ""
+    for k in cfg._PLATFORM_URL_ENVS:
+        platform = cfg.normalize_url(__import__("os").getenv(k, ""))
+        if platform:
+            break
+    for key in ("webapp_url", "public_url"):
+        cur = db.get_setting(key)
+        if cur and platform and cfg.normalize_url(cur) != platform:
+            db.delete_setting(key)
+            notes.append(f"eski {key} o'chirildi (hozirgi: {platform})")
+    base = Path(cfg.get("storage_dir"))
+    moved = 0
+    for e in db.all_episodes():
+        p = Path(e["path"])
+        if p.exists():
+            continue
+        parts = p.parts
+        for i, part in enumerate(parts):
+            if part.startswith("s") and part[1:].isdigit():       # s<id>/eNNN_xx.mp4 dan boshlab
+                cand = base.joinpath(*parts[i:])
+                if cand.exists():
+                    db.set_episode_path(e["id"], str(cand))
+                    moved += 1
+                break
+    if moved:
+        notes.append(f"{moved} ta video yo'li to'g'rilandi")
+    return notes
+
+
+async def _do_restore(m: Message, bot: Bot, doc):
+    if doc.file_size and doc.file_size > 20 * 1024 * 1024:
+        return await m.answer("❌ Fayl 20 MB dan katta (bot ololmaydi).")
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        dest = str(Path(td) / "restore.db")
+        try:
+            await bot.download(doc.file_id, destination=dest, timeout=120)
+            counts = db.restore_from(dest)
+        except ValueError as e:
+            return await m.answer(f"❌ Tiklanmadi: {e}")
+        except Exception as e:
+            logging.warning("restore xato", exc_info=True)
+            return await m.answer(f"❌ Tiklanmadi: {type(e).__name__}")
+    notes = _restore_fixups()
+    try:
+        import tts
+        tts.reset_manager()
+    except Exception:
+        pass
+    await refresh_menu_button(bot)
+    all_eps = db.all_episodes()
+    missing = sum(1 for e in all_eps if not Path(e["path"]).exists())
+    with_backup = db._x("SELECT COUNT(*) c FROM episodes WHERE COALESCE(file_id,'')!=''", (), "one")["c"]
+    txt = ("✅ Baza tiklandi: " + ", ".join(f"{k} {v}" for k, v in counts.items())
+           + ("\n" + "\n".join("• " + n for n in notes) if notes else "")
+           + f"\n🎞 Video fayli yo'q qismlar: {missing}/{len(all_eps)}"
+           + (f"\nZaxira kanalida nusxasi borlari: {with_backup} — /restorevideos" if missing and with_backup else "")
+           + ("\nQolganlarini Mini App → Admin dan qayta yuklang." if missing else ""))
+    await m.answer(txt)
+
+
+@router.message(F.document, F.caption.startswith("/restore"))
+async def restore_doc(m: Message, bot: Bot):
+    await _do_restore(m, bot, m.document)
+
+
+@router.message(Command("restore"))
+async def restore_cmd(m: Message, bot: Bot):
+    doc = m.reply_to_message.document if m.reply_to_message else None
+    if not doc:
+        return await m.answer("Foydalanish: zaxira .db faylini yuboring va izohiga /restore yozing "
+                              "(yoki faylga javob sifatida /restore). Baza to'liq almashtiriladi — kalitlar ham tiklanadi.")
+    await _do_restore(m, bot, doc)
+
+
+@router.message(Command("restorevideos"))
+async def restorevideos_cmd(m: Message, bot: Bot):
+    """Zaxira kanaldagi file_id orqali yo'qolgan videolarni qayta yuklab oladi (Bot API: faqat ≤20 MB)."""
+    import library
+    await m.answer("⏳ Yo'qolgan videolar zaxira kanaldan tiklanmoqda...")
+    r = await library.restore_missing(bot)
+    await m.answer(f"✅ Tiklandi: {r['ok']}\n⚠️ Bot ololmadi (20 MB dan katta/yaroqsiz): {r['big']}\n"
+                   f"🔁 Takroriy file_id (xavfsizlik uchun o'tkazildi): {r['dup']}\n"
+                   f"🚫 Davomiylik mos kelmadi (o'chirildi): {r['mismatch']}\n❌ Xato: {r['fail']}")
+
+_admin_tasks: set = set()
+
+
+def _mb(n: float) -> str:
+    return f"{n / 1e6:.0f} MB"
+
+
+@router.message(Command("disk"))
+async def disk_cmd(m: Message):
+    """Volume/disk holati: umumiy, band, bo'sh + kutubxona hajmi."""
+    import asyncio
+    import webvideo
+    rep = await asyncio.to_thread(webvideo.disk_report, cfg.get("storage_dir"))
+    pct = rep["used"] * 100 // max(rep["total"], 1)
+    warn = "\n⚠️ Joy tugayapti! /compress yuboring yoki Railway → Volume hajmini oshiring." if pct >= 85 else ""
+    await m.answer(f"💾 Disk: {_mb(rep['used'])} / {_mb(rep['total'])} ({pct}%)\n"
+                   f"Bo'sh: {_mb(rep['free'])}\nVideo kutubxonasi: {_mb(rep['library'])}{warn}")
+
+
+_compress_running = False
+
+
+@router.message(Command("compress"))
+async def compress_cmd(m: Message):
+    """Mavjud videolarni fonda siqadi (720p, CRF 27). Sifat sezilarli buzilmaydi, hajm ko'pincha 2-4 baravar kamayadi."""
+    global _compress_running
+    import asyncio
+    import webvideo
+    if _compress_running:
+        return await m.answer("⏳ Siqish allaqachon ketmoqda.")
+    rows = [("ep", r["id"], r["path"]) for r in db.all_episodes()] + [("dub", r["id"], r["path"]) for r in db.all_dubs()]
+    rows = [x for x in rows if x[2] and Path(x[2]).exists()]
+    if not rows:
+        return await m.answer("Siqiladigan video yo'q.")
+    await m.answer(f"⏳ {len(rows)} ta video fonda siqilmoqda (ketma-ket). Tugagach xabar beraman.")
+    _compress_running = True
+
+    async def work():
+        global _compress_running
+        saved = n_ok = n_skip = n_fail = 0
+        try:
+            for kind, rid, path in rows:
+                try:
+                    r = await asyncio.to_thread(webvideo.compress_for_storage, path)
+                    if r["action"] == "compressed":
+                        n_ok += 1
+                        saved += r["before"] - r["after"]
+                        d = (await asyncio.to_thread(webvideo.probe, path))["duration"]
+                        (db.set_episode_duration if kind == "ep" else db.set_dub_duration)(rid, d)
+                    else:
+                        n_skip += 1
+                except Exception:
+                    n_fail += 1
+                    logging.warning("compress xato: %s", path, exc_info=True)
+        finally:
+            _compress_running = False
+        with suppress(Exception):
+            await m.answer(f"✅ Siqish tugadi: siqildi {n_ok}, o'zgarmadi {n_skip}, xato {n_fail}\n"
+                           f"Tejaldi: {_mb(saved)}")
+
+    task = asyncio.create_task(work())
+    _admin_tasks.add(task)
+    task.add_done_callback(_admin_tasks.discard)
+
+
+@router.callback_query(F.data.startswith("pp:"))
+async def pay_decide(c: CallbackQuery, bot: Bot):
+    """Chekni tasdiqlash/rad etish. Bir marta hal qilinadi (ikkinchi bosish e'tiborsiz)."""
+    _, act, pid = c.data.split(":")
+    p = db.get_payment(int(pid))
+    if not p:
+        return await c.answer("Topilmadi", show_alert=True)
+    ok = act == "ok"
+    if not db.decide_payment(p["id"], "ok" if ok else "no", c.from_user.id):
+        return await c.answer("Allaqachon hal qilingan", show_alert=True)
+    uid = p["user_id"]
+    lang = db.get_lang(uid) or "uz"
+    if ok:
+        until = db.add_premium(uid, p["days"])
+        msg = (f"✅ To'lov tasdiqlandi! Premium {p['days']} kunga yoqildi." if lang != "ru"
+               else f"✅ Платёж подтверждён! Premium включён на {p['days']} дн.")
+    else:
+        msg = ("❌ To'lov tasdiqlanmadi. Savol bo'lsa admin bilan bog'laning." if lang != "ru"
+               else "❌ Платёж не подтверждён. Свяжитесь с админом.")
+    with suppress(Exception):
+        await bot.send_message(uid, msg)
+    mark = "✅ TASDIQLANDI" if ok else "❌ RAD ETILDI"
+    with suppress(Exception):
+        await c.message.edit_caption(caption=(c.message.caption or "") + f"\n\n{mark} ({c.from_user.id})", reply_markup=None)
+    await c.answer(mark)
+
+
+@router.message(Command("payments"))
+async def payments_cmd(m: Message):
+    rows = db.pending_payments()
+    if not rows:
+        return await m.answer("Kutilayotgan to'lov yo'q.")
+    await m.answer("\n".join(f"№{r['id']} · user {r['user_id']} · {r['plan']} · {r['amount']} so'm" for r in rows[:30])
+                   + "\n\nChek xabaridagi tugmalar orqali tasdiqlang.")
+
+
+@router.message(Command("card"))
+async def card_cmd(m: Message, command: CommandObject):
+    """/card 8600123412341234 | Ism Familiya  — karta raqami va egasi."""
+    arg = (command.args or "").strip()
+    if not arg:
+        c = cfg.card_info()
+        return await m.answer("Foydalanish: /card <16 raqam> | <egasi>\n/cardprice <reja> <so'm>\n"
+                              + (f"Hozir: {cfg.fmt_card(c['number'])} {c['holder']} {c['prices']}" if c else "Hozir: sozlanmagan"))
+    num, _, holder = arg.partition("|")
+    num = re.sub(r"\D", "", num)
+    if len(num) < 12 or len(num) > 19:
+        return await m.answer("❌ Karta raqami noto'g'ri (12–19 raqam).")
+    db.set_setting("card_number", num)
+    db.set_setting("card_holder", holder.strip()[:60])
+    await m.answer("✅ Karta saqlandi. Endi narx qo'ying: /cardprice week 25000")
+
+
+@router.message(Command("cardprice"))
+async def cardprice_cmd(m: Message, command: CommandObject):
+    parts = (command.args or "").split()
+    pl = cfg.plans()
+    if len(parts) != 2 or parts[0] not in pl or not parts[1].isdigit():
+        return await m.answer(f"Foydalanish: /cardprice <reja> <so'm>\nRejalar: {', '.join(pl)}   (0 = o'chirish)")
+    import json
+    try:
+        cur = json.loads(db.get_setting("card_prices") or "{}")
+    except Exception:
+        cur = {}
+    if int(parts[1]) > 0:
+        cur[parts[0]] = int(parts[1])
+    else:
+        cur.pop(parts[0], None)
+    db.set_setting("card_prices", json.dumps(cur))
+    await m.answer(f"✅ Saqlandi: {cur}")
+
+
+@router.message(Command("vip"))
+async def vip_cmd(m: Message, command: CommandObject):
+    """/vip <serial_id> <qism|all> <on|off> — qismni faqat Premium uchun qilish."""
+    a = (command.args or "").split()
+    if len(a) != 3 or not a[0].isdigit() or a[2] not in ("on", "off") or not (a[1] == "all" or a[1].isdigit()):
+        return await m.answer("Foydalanish: /vip <serial_id> <qism|all> <on|off>\nMasalan: /vip 1 all on  (1-serial hammasi Premium)\n"
+                              "/vip 1 5 off  (5-qism bepul)")
+    n = db.set_premium_only(int(a[0]), None if a[1] == "all" else int(a[1]), a[2] == "on")
+    await m.answer(f"✅ {n} ta yozuv yangilandi ({'👑 faqat Premium' if a[2] == 'on' else 'bepul'}).")
 
 
 @router.message(Command("backup"))

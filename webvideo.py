@@ -90,6 +90,63 @@ def ensure_web_ready(path: str) -> dict:
             pass
 
 
+def _bitrate_height(path: str) -> tuple[float, int, float]:
+    """(umumiy bitrate kbit/s, video balandligi, davomiylik)"""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,height",
+         "-of", "json", path], check=True, capture_output=True, text=True).stdout
+    d = json.loads(out)
+    v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), {})
+    dur = float(d.get("format", {}).get("duration") or 0.0)
+    size = float(d.get("format", {}).get("size") or os.path.getsize(path))
+    return (size * 8 / 1000 / dur if dur > 0 else 0.0), int(v.get("height") or 0), dur
+
+
+def compress_for_storage(path: str, max_height: int = 720, crf: int = 27, min_gain: float = 0.15,
+                         target_kbps: int = 1400) -> dict:
+    """Saqlanadigan videoni kichraytiradi (Railway Volume ~500 MB). Faqat bitrate baland yoki balandligi
+    max_height dan katta bo'lsa qayta kodlaydi; natija kamida min_gain (15%) kichik bo'lsagina almashtiradi.
+    Qaytaradi: {'action': 'skip'|'compressed'|'kept', 'before': bayt, 'after': bayt}"""
+    before = os.path.getsize(path)
+    kbps, h, dur = _bitrate_height(path)
+    if dur <= 0 or (kbps <= target_kbps and (h <= max_height or h == 0)):
+        return {"action": "skip", "before": before, "after": before}
+    tmp = str(Path(path).with_name(Path(path).stem + ".cmptmp.mp4"))
+    try:
+        vf = f"scale=-2:'min({max_height},ih)'"
+        _run(["ffmpeg", "-y", "-v", "error", "-i", path, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+              "-crf", str(crf), "-maxrate", f"{target_kbps}k", "-bufsize", f"{target_kbps * 2}k",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", tmp])
+        new = probe(tmp)
+        after = os.path.getsize(tmp)
+        if new["duration"] <= 0 or abs(new["duration"] - dur) > max(1.0, dur * 0.02):
+            raise RuntimeError("siqishdan keyin davomiylik mos kelmadi")
+        if after > before * (1 - min_gain):
+            return {"action": "kept", "before": before, "after": before}
+        os.replace(tmp, path)
+        return {"action": "compressed", "before": before, "after": after}
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def disk_report(path: str) -> dict:
+    """Papka joylashgan diskning umumiy/band/bo'sh hajmi (bayt) + papkadagi fayllar hajmi."""
+    import shutil
+    Path(path).mkdir(parents=True, exist_ok=True)
+    u = shutil.disk_usage(path)
+    lib = 0
+    for root, _d, files in os.walk(path):
+        for f in files:
+            try:
+                lib += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return {"total": u.total, "used": u.used, "free": u.free, "library": lib}
+
+
 def fix_library(db_module, limit: int | None = None) -> dict:
     """Mavjud qismlar va dublyajlarni tuzatadi + davomiylikni bazaga yozadi. Ketma-ket (CPU'ni band qilmaydi)."""
     stats = {"checked": 0, "remux": 0, "transcode": 0, "ok": 0, "missing": 0, "failed": 0}

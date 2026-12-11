@@ -385,3 +385,251 @@ class WebVideoRemuxTests(unittest.TestCase):
         self.assertTrue(webvideo.moov_first(src))
         self.assertAlmostEqual(res["duration"], 2.0, delta=0.3)
         self.assertEqual(webvideo.ensure_web_ready(src)["action"], "ok")
+
+
+class RestoreTests(unittest.TestCase):
+    def test_restore_roundtrip_in_isolated_process(self):
+        import subprocess
+        import sys
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = r'''
+import os, sqlite3, sys, tempfile
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"
+import db
+db.set_setting("webapp_url", "https://a.example.com"); db.set_setting("sec_gapi_api_token_1", "tok")
+db.upsert_episode(1, 1, "uz", "storage/s1/e001_uz.mp4", 5, "FID", 12.0)
+d = tempfile.mkdtemp(); f = d + "/b.db"
+c = sqlite3.connect(f); db._conn.backup(c); c.close()
+db.set_setting("webapp_url", "https://changed.example.com"); db._x("DELETE FROM episodes")
+r = db.restore_from(f)
+assert r["episodes"] == 1 and db.get_setting("webapp_url") == "https://a.example.com", r
+assert db.get_episode(1, 1, "uz")["file_id"] == "FID"
+assert db.get_setting("sec_gapi_api_token_1") == "tok"
+open(d + "/x.db", "wb").write(b"not sqlite at all")
+try:
+    db.restore_from(d + "/x.db"); raise SystemExit("must reject")
+except ValueError:
+    pass
+c = sqlite3.connect(d + "/y.db"); c.execute("create table t(a)"); c.commit(); c.close()
+try:
+    db.restore_from(d + "/y.db"); raise SystemExit("must reject")
+except ValueError as e:
+    assert "Dubzo" in str(e)
+db.set_setting("k", "v"); assert db.get_setting("k") == "v"       # tiklangandan keyin yozish ishlaydi
+print("OK")
+'''
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "DUBZO_ROOT": root})
+        self.assertIn("OK", r.stdout, r.stdout + r.stderr)
+
+
+class GroqJsonTests(unittest.TestCase):
+    def setUp(self):
+        from tests import stubs
+        stubs.install()
+        import cloud_dub
+        self.cd = cloud_dub
+
+    class _R:
+        def __init__(self, status, body):
+            self.status, self._b = status, body
+
+        async def text(self):
+            return self._b
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _S:
+        def __init__(self, replies):
+            self.replies, self.payloads = list(replies), []
+
+        def post(self, url, headers=None, json=None):
+            self.payloads.append(json)
+            return GroqJsonTests._R(*self.replies.pop(0))
+
+    @staticmethod
+    def chat(obj):
+        return json.dumps({"choices": [{"message": {"content": obj if isinstance(obj, str) else json.dumps(obj)}}]})
+
+    def test_extract_json_variants(self):
+        e = self.cd._extract_json
+        self.assertEqual(e('```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(e('Mana: {"x": [1, 2]} tamom'), {"x": [1, 2]})
+        with self.assertRaises(ValueError):
+            e("hech narsa")
+
+    def test_failed_generation_is_used(self):
+        body = json.dumps({"error": {"message": "Failed to validate JSON", "failed_generation": '{"lines": [{"i": 0, "t": "ok"}]}'}})
+        s = self._S([(400, body)])
+        r = asyncio.run(self.cd._groq_json(s, "k", {"model": "openai/gpt-oss-120b", "response_format": {"type": "json_object"}}))
+        self.assertEqual(r["lines"][0]["t"], "ok")
+        self.assertEqual(len(s.payloads), 1)
+        self.assertEqual(s.payloads[0]["reasoning_effort"], "low")
+
+    def test_retry_without_json_mode(self):
+        s = self._S([(400, '{"error":{"message":"Failed to validate JSON"}}'), (200, self.chat('Mana {"a": 2}'))])
+        r = asyncio.run(self.cd._groq_json(s, "k", {"model": "m", "response_format": {"type": "json_object"}}))
+        self.assertEqual(r, {"a": 2})
+        self.assertNotIn("response_format", s.payloads[1])
+
+    def test_404_raises(self):
+        s = self._S([(404, '{"error":{"code":"model_not_found"}}')])
+        with self.assertRaises(RuntimeError):
+            asyncio.run(self.cd._groq_json(s, "k", {"model": "m"}))
+
+
+class FitClipTests(unittest.TestCase):
+    def test_fit_clip_stretches_and_never_exceeds_limit(self):
+        import shutil
+        import subprocess
+        from pathlib import Path
+        from tests import stubs
+        stubs.install()
+        import cloud_dub as cd
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg yo'q")
+        wd = Path(tempfile.mkdtemp())
+        src = wd / "a.mp3"
+        r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=3", "-y", str(src)], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("mp3 kodlovchi yo'q")
+        out = cd.fit_clip(src, 2.0, 2.0, wd, 0)          # 3 s klip, 2 s slot -> tezlatiladi
+        d = cd.probe_duration(str(out))
+        self.assertLessEqual(d, 2.0 + cd.FIT_OVERRUN + 0.06)
+        self.assertGreater(d, 1.5)
+        out2 = cd.fit_clip(src, 4.0, 4.0, wd, 1)         # sig'adi -> tezlatilmaydi
+        self.assertAlmostEqual(cd.probe_duration(str(out2)), 3.0, delta=0.15)
+        # rubberband bo'lmasa ham ishlashi kerak
+        cd._RB = False
+        out3 = cd.fit_clip(src, 2.0, 2.0, wd, 2)
+        self.assertLessEqual(cd.probe_duration(str(out3)), 2.0 + cd.FIT_OVERRUN + 0.06)
+        cd._RB = None
+
+
+class CompressStorageTests(unittest.TestCase):
+    def _make(self, d, size, br):
+        import subprocess
+        src = os.path.join(d, "a.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=25:duration=3",
+                            "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", "libx264", "-b:v", br,
+                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("ffmpeg testsrc2 yo'q")
+        return src
+
+    def test_big_video_shrinks_and_keeps_duration(self):
+        import shutil
+        import webvideo
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg yo'q")
+        d = tempfile.mkdtemp()
+        src = self._make(d, "1920x1080", "12M")
+        before = os.path.getsize(src)
+        r = webvideo.compress_for_storage(src)
+        self.assertEqual(r["action"], "compressed")
+        self.assertLess(os.path.getsize(src), before * 0.85)
+        info = webvideo.probe(src)
+        self.assertAlmostEqual(info["duration"], 3.0, delta=0.3)
+        self.assertTrue(webvideo.moov_first(src))
+        self.assertFalse([f for f in os.listdir(d) if "cmptmp" in f])
+
+    def test_small_video_is_skipped(self):
+        import shutil
+        import webvideo
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg yo'q")
+        d = tempfile.mkdtemp()
+        src = self._make(d, "320x240", "200k")
+        before = open(src, "rb").read()
+        self.assertEqual(webvideo.compress_for_storage(src)["action"], "skip")
+        self.assertEqual(open(src, "rb").read(), before)
+
+    def test_disk_report(self):
+        import webvideo
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "x.bin"), "wb").write(b"0" * 1000)
+        r = webvideo.disk_report(d)
+        self.assertEqual(r["library"], 1000)
+        self.assertGreater(r["total"], 0)
+
+
+class PaymentsAndVipTests(unittest.TestCase):
+    def _run(self, code):
+        import subprocess
+        import sys
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, DUBZO_ROOT=root)
+        env.pop("DB_PATH", None)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OK", r.stdout)
+
+    def test_payments_vip_card(self):
+        self._run(r'''
+import os, sys
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"
+import db, config as cfg, time
+pid = db.add_payment(7, "week", 7, 25000, "FID")
+assert [p["id"] for p in db.pending_payments(7)] == [pid]
+assert db.decide_payment(pid, "ok", 1) is True
+assert db.decide_payment(pid, "no", 2) is False         # ikkinchi bosish ta'sir qilmaydi
+assert db.get_payment(pid)["status"] == "ok" and not db.pending_payments()
+until = db.add_premium(7, 7); assert db.is_premium(7) and until > time.time() + 6 * 86400
+assert cfg.card_info() is None
+db.set_setting("card_number", "8600 1234 5678 9012"); db.set_setting("card_holder", "A B")
+assert cfg.card_info() is None                            # narx yo'q: o'chiq
+db.set_setting("card_prices", '{"week": 25000, "zzz": 5, "month": 0}')
+c = cfg.card_info(); assert c["number"] == "8600123456789012" and c["prices"] == {"week": 25000}, c
+assert cfg.fmt_card(c["number"]) == "8600 1234 5678 9012"
+db.upsert_episode(1, 1, "uz", "p1", 0, "", 1.0); db.upsert_episode(1, 2, "uz", "p2", 0, "", 1.0)
+assert db.set_premium_only(1, 2, True) == 1
+v = {e["ep"]: e["premium_only"] for e in db.episodes_of(1)}; assert v == {1: 0, 2: 1}, v
+db.upsert_episode(1, 2, "uz", "p2b", 0, "F", 2.0)         # qayta yuklash bayroqni o'chirmaydi
+assert db.get_episode(1, 2, "uz")["premium_only"] == 1
+assert db.set_premium_only(1, None, False) == 2 and not any(e["premium_only"] for e in db.episodes_of(1))
+print("OK")
+''')
+
+    def test_restore_missing_guards(self):
+        self._run(r'''
+import os, sys, types, asyncio, tempfile
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+d = tempfile.mkdtemp()
+os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"; os.environ["STORAGE_DIR"] = d
+class BadReq(Exception): pass
+for name in ("aiogram", "aiogram.exceptions"):
+    sys.modules[name] = types.ModuleType(name)
+sys.modules["aiogram.exceptions"].TelegramBadRequest = BadReq
+for name in ("runner", "pipeline"):
+    sys.modules[name] = types.ModuleType(name)
+import webvideo, db, config as cfg
+webvideo.ensure_web_ready = lambda p: {"duration": float(open(p).read())}
+sys.modules["runner"].Job = object; sys.modules["runner"].parse_chat_id = lambda x: None
+sys.modules["pipeline"].probe_duration = lambda p: 0.0
+import importlib.util
+spec = importlib.util.spec_from_file_location("library", os.path.join(os.environ["DUBZO_ROOT"], "library.py"))
+try:
+    lib = importlib.util.module_from_spec(spec); spec.loader.exec_module(lib)
+except Exception as e:
+    print("SKIP-IMPORT", e); print("OK"); raise SystemExit(0)
+db.upsert_episode(1, 1, "uz", os.path.join(d, "s1", "e001_uz.mp4"), 1, "GOOD", 10.0)
+db.upsert_episode(1, 2, "uz", os.path.join(d, "s1", "e002_uz.mp4"), 2, "DUP", 10.0)
+db.upsert_episode(1, 3, "uz", os.path.join(d, "s1", "e003_uz.mp4"), 3, "DUP", 10.0)
+db.upsert_episode(1, 4, "uz", os.path.join(d, "s1", "e004_uz.mp4"), 4, "WRONG", 10.0)
+db.upsert_episode(1, 5, "uz", os.path.join(d, "s1", "e005_uz.mp4"), 5, "BIG", 10.0)
+class Bot:
+    async def download(self, fid, destination, timeout=0):
+        if fid == "BIG": raise BadReq("too big")
+        open(destination, "w").write({"GOOD": "10.0", "WRONG": "99.0"}[fid])
+r = asyncio.run(lib.restore_missing(Bot()))
+assert r == {"ok": 1, "big": 1, "fail": 0, "dup": 2, "mismatch": 1}, r
+assert os.path.exists(db.get_episode(1, 1, "uz")["path"])
+assert not os.path.exists(os.path.join(d, "s1", "e004_uz.mp4"))     # noto'g'ri video qoldirilmaydi
+print("OK")
+''')

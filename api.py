@@ -1,5 +1,6 @@
 """Mini app API: Telegram orqali kirish, katalog, himoyalangan video, premium, referal, webhook."""
 import asyncio
+import shutil
 import base64
 import hashlib
 import hmac
@@ -21,6 +22,7 @@ import ads
 import jobs
 import cloud_dub
 import config as cfg
+import library
 import db
 import pipeline
 import runner
@@ -90,6 +92,20 @@ async def config():
             "plans": {k: {"days": d, "stars": s} for k, (d, s) in cfg.plans().items()}}
 
 
+@app.get("/api/card")
+async def card(x_init_data: str = Header("")):
+    """Karta orqali to'lov ma'lumoti (faqat kirgan foydalanuvchiga)."""
+    auth(x_init_data)
+    c = cfg.card_info()
+    if not c:
+        return {"enabled": False}
+    bot_me = await runner.bot.me()
+    pl = cfg.plans()
+    return {"enabled": True, "number": cfg.fmt_card(c["number"]), "raw": c["number"], "holder": c["holder"],
+            "bot": bot_me.username,
+            "plans": {k: {"days": pl[k][0], "sum": v} for k, v in c["prices"].items()}}
+
+
 @app.get("/api/me")
 async def me(x_init_data: str = Header("")):
     u = auth(x_init_data)
@@ -144,14 +160,17 @@ async def series_one(sid: int, x_init_data: str = Header("")):
     if not s:
         raise HTTPException(404)
     eps: dict[int, list[str]] = {}
+    vip: set[int] = set()
     for e in db.episodes_of(sid):
         eps.setdefault(e["ep"], []).append(e["lang"])
+        if e["premium_only"]:
+            vip.add(e["ep"])
     return {
         "id": sid, "uz": s["title_uz"], "ru": s["title_ru"],
         "genre": s["genre"], "category": s["category"] or "",
         "desc_uz": s["desc_uz"], "desc_ru": s["desc_ru"],
         "poster": _poster_url(s), "total": s["total_eps"],
-        "episodes": [{"ep": n, "langs": l} for n, l in sorted(eps.items())],
+        "episodes": [{"ep": n, "langs": l, "vip": n in vip} for n, l in sorted(eps.items())],
     }
 
 
@@ -237,6 +256,7 @@ def _ad_file_duration(file: str) -> float:
     return _ad_dur_cache[file]
 
 
+_bg_tasks: set = set()
 _web_ready: dict[str, float] = {}          # yo'l -> tayyorlangan paytdagi mtime (qayta tekshirmaslik uchun)
 _web_locks: dict[str, asyncio.Lock] = {}
 
@@ -261,6 +281,18 @@ async def _ensure_ready(path: str) -> float:
         except Exception:
             logging.getLogger("api").warning("video tayyorlanmadi: %s", path, exc_info=True)
             return 0.0
+
+
+async def _prep_ad(path: str):
+    """Reklama videosi: avval brauzerga tayyorlash, so'ng (yoqilgan bo'lsa) joy tejash uchun siqish."""
+    await _ensure_ready(path)
+    if str(cfg.get("store_compress", "1")) == "1":
+        try:
+            r = await asyncio.to_thread(webvideo.compress_for_storage, path)
+            if r["action"] == "compressed":
+                _web_ready.pop(path, None)
+        except Exception:
+            logging.getLogger("api").warning("reklama siqilmadi: %s", path, exc_info=True)
 
 
 async def _episode_duration(ep) -> float:
@@ -298,6 +330,74 @@ async def _play_response(u: dict, eid: int, url: str, duration: float, extra_pas
             "watermark": await _bot_watermark()}
 
 
+_sub_cache: dict[int, tuple[float, bool]] = {}
+
+
+def _gate_on() -> bool:
+    return str(cfg.get("gate_on", "0")).lower() in ("1", "on", "true")
+
+
+async def _is_subscribed(uid: int) -> bool | None:
+    """True/False; None = tekshirib bo'lmadi (kanal yo'q yoki bot kanalda admin emas) — shunda 'obuna' usuli o'chiriladi."""
+    ch = runner.parse_chat_id(cfg.get("gate_channel"))
+    if ch is None or not runner.bot:
+        return None
+    hit = _sub_cache.get(uid)
+    if hit and time.time() - hit[0] < (120 if hit[1] else 8):
+        return hit[1]
+    try:
+        m = await runner.bot.get_chat_member(ch, uid)
+        ok = getattr(m, "status", "") in ("creator", "administrator", "member") or (
+            getattr(m, "status", "") == "restricted" and getattr(m, "is_member", False))
+    except Exception:
+        logging.getLogger("api").warning("obunani tekshirib bo'lmadi (bot kanalda adminmi?)", exc_info=True)
+        return None
+    _sub_cache[uid] = (time.time(), ok)
+    return ok
+
+
+def _gate_ad_slot() -> dict | None:
+    sl = _effective_slots()
+    g = ads.gated_pre(sl)
+    if g:
+        return g
+    return next((s for s in sl if s["enabled"] and s["network"] == "video" and s["position"] == "pre"), None) \
+        or next((s for s in sl if s["enabled"] and s["network"] == "video"), None)
+
+
+def _channel_link() -> str:
+    ch = str(cfg.get("gate_channel") or "")
+    return f"https://t.me/{ch[1:]}" if ch.startswith("@") else ""
+
+
+async def _gate_check(u: dict, eid: int, pass_: str) -> dict | None:
+    """Ko'rish eshigi. None = o'tkazish; dict = qulflangan javob (mijoz tanlov oynasini ko'rsatadi)."""
+    if not _gate_on():
+        return None
+    uid = u["id"]
+    if db.is_premium(uid) or cfg.is_admin(uid) or ads.check_pass(SECRET, pass_, uid, eid):
+        return None
+    methods = [x.strip() for x in str(cfg.get("gate_methods") or "pay,sub,ad").lower().split(",") if x.strip()]
+    if "sub" in methods:
+        sub = await _is_subscribed(uid)
+        if sub:
+            return None
+        if sub is None or not _channel_link():
+            methods.remove("sub")
+    slot = _gate_ad_slot() if "ad" in methods else None
+    if "ad" in methods and not slot:
+        methods.remove("ad")
+    if "pay" in methods and not cfg.plans():
+        methods.remove("pay")
+    if not methods:          # hech qanday usul yo'q: foydalanuvchini qulflab qo'ymaymiz
+        return None
+    out = {"locked": True, "gate": {"methods": methods, "channel": _channel_link()}}
+    if slot:
+        out["sponsor"] = _sponsor_payload(uid, slot)
+        out["ad_token"] = ads.make_ad_token(SECRET, uid, eid, slot["id"])
+    return out
+
+
 @app.post("/api/play")
 async def play(body: dict, x_init_data: str = Header("")):
     u = auth(x_init_data)
@@ -306,13 +406,22 @@ async def play(body: dict, x_init_data: str = Header("")):
         raise HTTPException(404)
     dur = await _episode_duration(ep)
     premium, admin = db.is_premium(u["id"]), cfg.is_admin(u["id"])
-    gate = None if (premium or admin) else ads.gated_pre(_effective_slots())
+    if ep["premium_only"] and not (premium or admin):
+        # Faqat Premium: obuna/reklama o'tkazmaydi — faqat to'lov (Stars yoki karta)
+        return {"locked": True, "duration": dur, "gate": {"methods": ["pay"], "vip": True, "channel": ""}}
+    locked = await _gate_check(u, ep["id"], str(body.get("pass") or ""))
+    if locked:
+        locked["duration"] = dur
+        return locked
+    gate = None if (premium or admin or _gate_on()) else ads.gated_pre(_effective_slots())
     if gate and not ads.check_pass(SECRET, str(body.get("pass") or ""), u["id"], ep["id"]):
         # Server majburlaydi: reklama ko'rilmaguncha video manzili BERILMAYDI
         return {"locked": True, "duration": dur, "sponsor": _sponsor_payload(u["id"], gate),
                 "ad_token": ads.make_ad_token(SECRET, u["id"], ep["id"], gate["id"])}
     token = sign(u["id"], ep["id"], int(time.time()) + 7200)
     r = await _play_response(u, ep["id"], f"/media/{token}", dur)
+    if _gate_on() and not (premium or admin):     # eshikdan o'tdi (obuna/reklama): pre-roll video qayta ko'rsatilmasin
+        r["plan"]["slots"] = [x for x in r["plan"]["slots"] if not (x["position"] == "pre" and x["network"] == "video")]
     if gate:    # pre-roll allaqachon ko'rildi: mijoz uni qayta ko'rsatmasin
         r["plan"]["slots"] = [x for x in r["plan"]["slots"] if x["id"] != gate["id"]]
     return r
@@ -355,6 +464,7 @@ async def sponsor_media(token: str, request: Request):
     p = _ad_dir() / f"{file}.mp4" if file else None
     if not p or not p.exists():
         raise HTTPException(404)
+    await _ensure_ready(str(p))          # yuklashdan keyin fonda tayyorlanayotgan bo'lsa, tayyor bo'lguncha kutadi
     return _media_response(str(p))
 
 
@@ -537,6 +647,7 @@ async def admin_series(body: dict, x_init_data: str = Header("")):
         desc_uz=str(body.get("desc_uz") or "").strip(),
         desc_ru=str(body.get("desc_ru") or "").strip(),
     )
+    library.schedule_series_backup(sid)
     return {"ok": True, "id": sid}
 
 
@@ -555,6 +666,7 @@ async def admin_series_update(sid: int, body: dict, x_init_data: str = Header(""
         desc_ru=str(body["desc_ru"]).strip() if "desc_ru" in body else None,
         total_eps=int(body["total_eps"]) if "total_eps" in body and str(body["total_eps"]).strip().isdigit() else None,
     )
+    library.schedule_series_backup(sid)
     return {"ok": True}
 
 
@@ -595,6 +707,7 @@ async def admin_poster_upload(sid: int, body: dict, x_init_data: str = Header(""
         _remove_file(s["poster"])
     dest.write_bytes(img_bytes)
     db.update_series(sid, poster=str(dest))
+    library.schedule_series_backup(sid)
     return {"ok": True, "poster": f"/poster/{sid}?v={int(time.time())}"}
 
 
@@ -664,6 +777,12 @@ async def admin_upload_chunk(request: Request, up: str, off: int, total: int, x_
         raise HTTPException(413, f"max {max_mb} MB")
     part = _part_path(u["id"], up)
     part.parent.mkdir(parents=True, exist_ok=True)
+    have_now = part.stat().st_size if (part.exists() and off > 0) else 0
+    free = shutil.disk_usage(part.parent).free
+    need = int((total - have_now) * 1.3) + 50 * 1024 * 1024           # video + qayta o'rash uchun zaxira
+    if free < need:
+        raise HTTPException(507, f"Diskda joy yetarli emas: bo'sh {free // 1048576} MB, kerak ~{need // 1048576} MB. "
+                                 "Railway → Volume hajmini oshiring yoki eski qismlarni o'chiring")
     if off == 0:
         await asyncio.to_thread(_cleanup_old_parts)
         part.write_bytes(b"")
@@ -700,10 +819,14 @@ async def admin_upload_finish(body: dict, x_init_data: str = Header("")):
         dst = _ad_dir() / f"{fid}.mp4"
         await asyncio.to_thread(part.replace, dst)
         try:
-            info = await asyncio.to_thread(webvideo.ensure_web_ready, str(dst))
+            info = await asyncio.to_thread(webvideo.probe, str(dst))        # tez: faqat o'qish
         except Exception:
             dst.unlink(missing_ok=True)
-            raise HTTPException(422, "video o'qilmadi")
+            raise HTTPException(422, "video o'qilmadi (ffprobe)")
+        # Og'ir qism (faststart/qayta kodlash) fonda: so'rov proksi vaqt chegarasiga (~5 daqiqa) tushib qolmasin
+        task = asyncio.create_task(_prep_ad(str(dst)))
+        _bg_tasks.add(task)
+        task.add_done_callback(_bg_tasks.discard)
         _ad_dur_cache.pop(fid, None)
         return {"ok": True, "file": fid, "duration": info["duration"]}
     sid, ep = int(body.get("series") or 0), int(body.get("ep") or 0)
