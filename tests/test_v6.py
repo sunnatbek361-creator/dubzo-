@@ -668,3 +668,17 @@ class VoiceLabKeyProblemTests(unittest.TestCase):
         for bad in ("", "vlk_...", "abc def ghijklmnopqrstu", '"abcdefghijklmnopqrstuv"', "short", "kalit—ğ" * 4):
             self.assertTrue(key_problem(bad), bad)
         self.assertEqual(key_problem("vlk_" + "x" * 30), "")
+
+
+class DiagnoseTests(unittest.TestCase):
+    def test_per_model_report(self):
+        def handler(method, url, headers, body, form):
+            if method == "GET":
+                names = ["gemini-3.8-flash", "gemini-3.7-flash"]
+                return HttpResponse(200, json.dumps({"models": [
+                    {"name": "models/" + n, "supportedGenerationMethods": ["generateContent"]} for n in names]}).encode())
+            return ok({"ok": True}) if "3.7" in url else HttpResponse(503, b"overloaded")
+        out = asyncio.run(geminitr.diagnose(Secret("AQ.Ab-fake"), FakeTransport(handler)))
+        self.assertIn("gemini-3.7-flash: ✅", out)
+        self.assertIn("gemini-3.8-flash: ❌", out)
+        self.assertIn("/set gemini_models gemini-3.7-flash", out)

@@ -87,12 +87,20 @@ async def diagnose(key: Secret, transport=None) -> str:
             return f"❌ {e}"
         if not models:
             return "⚠️ Kalit ishlaydi, lekin generateContent qo'llaydigan model ko'rinmadi (loyihada Generative Language API yoqilmagan bo'lishi mumkin)."
-        c2 = GeminiClient(key, models[:2], tr, retries=0, timeout=40.0)
-        try:
-            out = await c2.generate_json("Reply with JSON {\"ok\": true}", "ping")
-            return f"✅ Ishlayapti. Model: {c2.used_model}. Mavjud: {', '.join(models[:5])}"
-        except TTSError as e:
-            return f"⚠️ Modellar ro'yxati bor ({', '.join(models[:4])}), lekin sinov so'rovi xato: {e}"
+        async def one(m: str) -> tuple[str, str]:
+            c2 = GeminiClient(key, [m], tr, retries=0, timeout=45.0)
+            c2._discovered = True                      # sinovda qayta kashf qilmaymiz
+            t0 = asyncio.get_event_loop().time()
+            try:
+                await c2.generate_json("Reply with JSON {\"ok\": true}", "ping")
+                return m, f"✅ {asyncio.get_event_loop().time() - t0:.1f}s"
+            except TTSError as e:
+                return m, f"❌ {str(e)[:70]}"
+        res = await asyncio.gather(*(one(m) for m in models[:5]))
+        good = [m for m, r in res if r.startswith("✅")]
+        head = "✅ Ishlayapti" if good else "⚠️ Modellar ro'yxati bor, lekin sinov so'rovlari xato"
+        return head + ":\n" + "\n".join(f"  {m}: {r}" for m, r in res) + (
+            f"\nTavsiya: /set gemini_models {','.join(good[:3])}" if good else "")
     finally:
         if transport is None:
             await tr.aclose()
