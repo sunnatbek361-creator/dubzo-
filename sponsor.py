@@ -38,8 +38,10 @@ def register(src: str, link: str = "") -> dict:
     hashes = _hashes()
     if sha in hashes:                       # bir xil videoni takror qo'shmaymiz
         raise ValueError(f"bu video allaqachon qo'shilgan ({hashes[sha]}). Almashtirish uchun avval /sponsordel {hashes[sha]}")
-    fid = f"sp{int(time.time()) % 10_000_000}"
     d = ad_dir()
+    fid = f"sp{int(time.time()) % 10_000_000}"
+    while (d / f"{fid}.mp4").exists():          # bir soniyada ikki yuklash bir-birini ustidan yozmasin
+        fid += "x"
     d.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(d).free
     need = os.path.getsize(src) * 2 + 50 * 1024 * 1024
@@ -66,6 +68,34 @@ def register(src: str, link: str = "") -> dict:
     hashes[sha] = fid
     db.set_setting("sponsor_hashes", json.dumps(hashes))
     return {"id": fid, "file": fid, "duration": dur, "mb": dst.stat().st_size / 1048576}
+
+
+def attach(fid: str, link: str = "") -> dict:
+    """Mini App orqali yuklangan ads/<fid>.mp4 ni sponsor sifatida ro'yxatga oladi: takrorni rad etadi va 'pre' slotga biriktiradi.
+    Qaytaradi: {'id','created'(slot yaratildimi)}. Takror bo'lsa ValueError (fayl chaqiruvchi tomonidan o'chiriladi)."""
+    p = ad_dir() / f"{fid}.mp4"
+    if not p.exists():
+        raise ValueError("fayl topilmadi")
+    sha = _sha1(str(p))
+    hashes = _hashes()
+    if sha in hashes and hashes[sha] != fid:
+        raise ValueError(f"bu video allaqachon qo'shilgan ({hashes[sha]})")
+    hashes = {k: v for k, v in hashes.items() if v != fid}          # shu id ning eski (almashtirilgan) videosi hash'i
+    slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
+    created = False
+    if not any(x.get("network") == "video" and x.get("file") == fid for x in slots):
+        try:
+            dur = webvideo.probe(str(p))["duration"]
+        except Exception:
+            dur = 0.0
+        slots.append(ads.validate_slot({"id": fid, "position": "pre", "network": "video", "file": fid, "enabled": True,
+                                        "required": True, "strict": False, "skip_after": 5, "title": "Sponsor", "link": link,
+                                        "duration": round(dur, 1)}))
+        db.set_setting("ad_slots", json.dumps(slots[: ads.MAX_SLOTS], ensure_ascii=False))
+        created = True
+    hashes[sha] = fid
+    db.set_setting("sponsor_hashes", json.dumps(hashes))
+    return {"id": fid, "created": created}
 
 
 def _sha1(path: str) -> str:
@@ -97,17 +127,20 @@ def list_sponsors() -> list[dict]:
 
 
 def delete(sid: str) -> bool:
-    """Sponsor slotini, faylini va hash yozuvini o'chiradi."""
+    """Sponsor slotini, faylini va hash yozuvini o'chiradi (slotsiz qolgan yetim fayl ham o'chadi). True = nimadir o'chirildi."""
     slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
+    gone = next((x for x in slots if x["id"] == sid), None)
+    fid = (gone or {}).get("file") or sid
     keep = [x for x in slots if x["id"] != sid]
-    if len(keep) == len(slots):
+    orphan = ad_dir() / f"{fid}.mp4"
+    if gone is None and not (ads._ID.match(fid) and orphan.exists()):
         return False
-    gone = next(x for x in slots if x["id"] == sid)
-    db.set_setting("ad_slots", json.dumps(keep, ensure_ascii=False))
-    if gone.get("file") and not any(x.get("file") == gone["file"] for x in keep):
-        (ad_dir() / f"{gone['file']}.mp4").unlink(missing_ok=True)
-    hashes = {k: v for k, v in _hashes().items() if v != sid}
-    db.set_setting("sponsor_hashes", json.dumps(hashes))
+    if gone is not None:
+        db.set_setting("ad_slots", json.dumps(keep, ensure_ascii=False))
+    if not any(x.get("file") == fid for x in keep):
+        orphan.unlink(missing_ok=True)
+        hashes = {k: v for k, v in _hashes().items() if v not in (sid, fid)}
+        db.set_setting("sponsor_hashes", json.dumps(hashes))
     return True
 
 

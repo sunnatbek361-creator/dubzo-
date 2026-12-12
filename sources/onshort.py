@@ -10,7 +10,7 @@ import re
 from urllib.parse import urlparse
 
 from . import Adapter, EpisodeRef, SourceError, SourceInfo, register
-from .htmlparse import episode_number, jsonld_series, parse
+from .htmlparse import declared_range, episode_number, json_episodes, jsonld_series, parse
 
 HOSTS = ("onshort.net", "www.onshort.net")
 
@@ -54,11 +54,24 @@ class OnShort(Adapter):
             n = episode_number(text, href)
             if n and n not in eps:
                 eps[n] = EpisodeRef(number=n, title=text[:120], page_url=href)
+        for n, page_url, vid_url in json_episodes(p):          # HTML ichiga yozilgan JSON (JavaScript bajarilmaydi)
+            if page_url and (urlparse(page_url).hostname or "").lower() not in HOSTS:
+                page_url = ""
+            e = eps.setdefault(n, EpisodeRef(number=n))
+            e.page_url, e.video_url = e.page_url or page_url, e.video_url or vid_url
+        rng = declared_range(p)
+        if rng:                                  # "Episodes 1–50": havolasiz qismlar ham ro'yxatga olinadi (video manbasi kutiladi)
+            added = [n for n in range(rng[0], rng[1] + 1) if n not in eps]
+            for n in added:
+                eps[n] = EpisodeRef(number=n)
+            if added:
+                info.notes.append(f"{rng[0]}–{rng[1]} diapazondagi {len(added)} ta qism havolasiz — «Video manbasi kutilmoqda» holatida.")
         for v in p.videos:                  # serial sahifasining o'zida ochiq video bo'lsa — 1-qism sifatida
             eps.setdefault(1, EpisodeRef(number=1, title=title)).video_url = v
         info.episodes = [eps[k] for k in sorted(eps)]
         if not info.episodes:
-            info.notes.append("Sahifada qismlar ro'yxati topilmadi (havolalar «Episode N»/«N-qism» ko'rinishida emas).")
+            info.notes.append("Sahifada qismlar ro'yxati topilmadi: u JavaScript orqali keyin yuklanadigan bo'lishi mumkin "
+                              "(JavaScript bajarilmaydi) yoki havolalar «Episode N»/«N-qism»/«N» ko'rinishida emas.")
         if not any(e.video_url or e.page_url for e in info.episodes):
             info.notes.append("Sahifa ochiq video manbasini bermaydi: ONShort — katalog, video asosan boshqa platformalarda. "
                               "Faqat nom/poster/tavsif/qismlar ro'yxati olinadi.")

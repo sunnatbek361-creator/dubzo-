@@ -68,3 +68,15 @@ Bot ichidagi bitta jarayon: bot + API + mini app (PORT).
 - Tarjima: kontekstli (butun suhbat), `sen/siz` izchil, raqamlar so'z bilan, har bir qator uchun belgilar chegarasi.
   Joyiga sig'maydigan qatorlar ovozlashtirishdan oldin qisqartiriladi, shuning uchun nutq tezlatilmaydi (ko'pi bilan 1.3x).
 - Model nomi `/set elevenlabs_model ...` orqali o'zgaradi (ElevenLabs'ning yangi o'zbekchani qo'llovchi modeli chiqsa).
+
+
+## v6.2 yangiliklari (qisqacha)
+- **Import:** `/import <havola> [auto|from N|only 3,5-7|redo 14] [sid=<id>]`, `/importstatus` — ONShort sahifasi yoki .mp4 havola.
+  Mavjud qismlar qayta yuklanmaydi; ochiq video bo'lmasa qism «Video manbasi kutilmoqda» holatida qoladi. Himoya aylanib o'tilmaydi.
+- **Zaxira kanal:** `/bkch` (holat, on/off, main/backup, retry, unknown, set). Yuborilmaganlar navbatda qoladi.
+- **Sponsor:** `/sponsors`, `/sponsordel`, takror video rad etiladi.
+- **Vaqt kodi:** har qism uchun `[sync]` logi; A/V siljish avtomatik tuzatiladi.
+- **Mini App:** 🏠 tugmasi (sarlavha, serial, Premium, Admin, pleyer), so'rov vaqt chegarasi va takroriy bosishdan himoya.
+- Test hisoboti: `TEST_REPORT_V6_2.md`. Statik jadval: `MINIAPP_BUTTONS.md`. O'zgarishlar: `CHANGES_V5.md`.
+- DB migratsiyalari avtomatik va xavfsiz (CREATE IF NOT EXISTS / ALTER, eski ma'lumot saqlanadi).
+- `.env` va kalitlar zipga/GitHub'ga kirmaydi; `.env.example` dan nusxa oling.

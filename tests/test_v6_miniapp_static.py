@@ -57,6 +57,13 @@ class MiniAppStatic(unittest.TestCase):
         self.assertNotRegex(HTML, r"""onclick\s*=\s*["']\s*["']""")
         self.assertNotIn("javascript:void", HTML)
 
+    def test_home_button_everywhere(self):
+        self.assertIn("function goHome", HTML)
+        self.assertRegex(HTML, r'id="hb"[^>]*onclick="goHome\(\)"')            # sarlavha: har ekranda
+        self.assertRegex(HTML, r'id="bhome"[^>]*|onclick="goHome\(\)" id="bhome"')  # pleyer paneli
+        self.assertGreaterEqual(HTML.count('onclick="goHome()"'), 3)             # sarlavha + pleyer + serial sahifasi
+        self.assertIn("BackButton.onClick(goHome)", HTML)                       # Telegram "orqaga" tugmasi
+
     def test_api_helper_has_timeout_or_error_path(self):
         m = re.search(r"(?:async\s+)?function\s+api\b[\s\S]{0,900}", HTML) or re.search(r"const\s+api\s*=[\s\S]{0,900}", HTML)
         self.assertIsNotNone(m, "api() yordamchisi topilmadi")
@@ -65,3 +72,32 @@ class MiniAppStatic(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommandGuardStatic(unittest.TestCase):
+    """Bot buyruqlari: STATIK tekshiruv — admin buyruqlari faqat admin filtri ostida (aiogram yo'q — haqiqiy bot sinovi BLOCKED)."""
+    PUBLIC = {"start", "cancel", "ref", "help"}
+
+    def _src(self, n):
+        return open(os.path.join(ROOT, n), encoding="utf-8").read()
+
+    def test_admin_router_has_filters(self):
+        a = self._src("admin.py")
+        self.assertIn("router.message.filter(IsAdmin())", a)
+        self.assertIn("router.callback_query.filter(IsAdmin())", a)
+        t = self._src("tts_admin.py")
+        self.assertRegex(t, r"router\.message\.filter\(")
+
+    def test_main_dp_admin_commands_filtered(self):
+        m = self._src("main.py")
+        for mt in re.finditer(r'@dp\.message\(Command\("(\w+)"\)(.*)\)\n', m):
+            if mt.group(1) in self.PUBLIC:
+                continue
+            self.assertIn("IsAdmin()", mt.group(2), f"/{mt.group(1)} admin filtrisiz")
+
+    def test_all_required_commands_exist(self):
+        src = "\n".join(self._src(n) for n in ("main.py", "admin.py", "tts_admin.py"))
+        for c in ("admin", "newseries", "series", "requests", "done", "plan", "grant", "revoke", "set", "mode", "webhook",
+                  "sponsors", "sponsordel", "restorevideos", "reindex", "lib", "bkch", "importkeys", "import", "importstatus"):
+            self.assertIsNotNone(re.search(r'Command\([^)]*"%s"' % c, src), f"/{c} yo'q")
+        self.assertIn("CommandStart()", src)

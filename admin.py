@@ -915,6 +915,13 @@ async def sponsor_cmd(m: Message, command: CommandObject, bot: Bot):
     await m.answer(f"✅ Sponsor qo'shildi: {res['id']} · {res['duration']:.0f} s · {res['mb']:.1f} MB\n"
                    "Video oldidan majburiy reklama sifatida ishlaydi (5 s dan keyin o'tkazib yuborish).\n"
                    "Majburiy tanlov oynasida «reklama ko'rish» ham shuni ishlatadi (/set gate_on 1).")
+    try:   # admin oddiy rejada reklamani ko'rmaydi — tekshirish uchun chatga nusxa (50 MB gacha), Mini App: Admin → 👁 Ko'rish
+        from aiogram.types import FSInputFile
+        p = Path(cfg.get("storage_dir")) / "ads" / f"{res['file']}.mp4"
+        if p.exists() and p.stat().st_size <= 49 * 1024 * 1024:
+            await m.answer_video(FSInputFile(str(p)), caption=f"👁 Ko'rib chiqish: {res['id']}")
+    except Exception:
+        logging.info("sponsor ko'rib chiqish yuborilmadi", exc_info=True)
 
 
 @router.message(Command("trdesc"))
@@ -1229,7 +1236,7 @@ async def import_cb(c: CallbackQuery):
                                    + ("".join(f"\n⚠️ {w}" for w in warns)))
             res = await importer.run_import(bot, chat, uid, info, adapter, sid, plan.numbers, redo=job["mode"] == "redo")
             await bot.send_message(chat, f"🏁 Import tugadi: ✅ {res.get('done', 0)} · ♻️ {res.get('cached', 0)} · "
-                                   f"❌ {res.get('failed', 0)} · ⚠️ manbasiz {res.get('no_source', 0)}\nBatafsil: /importstatus")
+                                   f"❌ {res.get('failed', 0)} · ⚠️ video manbasi kutilmoqda {res.get('waiting_source', 0)}\nBatafsil: /importstatus")
         except (ValueError, sources.SourceError) as e:
             await bot.send_message(chat, f"❌ {e}")
         except Exception as e:  # noqa: BLE001

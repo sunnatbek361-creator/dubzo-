@@ -86,3 +86,10 @@
 **Testlar:** tests/test_v6_import.py, test_v6_sync.py, test_v6_backup.py, test_v6_miniapp_static.py.
 
 **Bajarilmadi / sinalmagan:** haqiqiy ONShort, Telegram WebView/Android, Telegramga yuborilgan video davomiyligi, haqiqiy Telegram zaxira yuborish/tiklash, diarizatsiya embedding (jins ajratish F0 + Gemini bilan qoldi), `fit_clip` chidamlilik tuzatishi va Gemini 2-kalit zaxirasi (xavfsizlik tekshiruvi bloklagan).
+
+## v6.1 + v6.2
+- ONShort: «1», «E01», «Episode N», «N-qism», diapazon («Episodes 1–50»), HTML ichidagi JSON ro'yxat; havolasiz qismlar `waiting_source` («Video manbasi kutilmoqda»).
+- Sponsor: bir soniyada ikki yuklash fayl nomi to'qnashuvi tuzatildi.
+- Mini App: Premium va Admin sahifalarida 🏠 tugmasi.
+- Testlar: test_v6_apilogic.py (auth/Premium/play/sponsor zanjiri), test_v6_migration.py, buyruq himoyasi (statik).
+- `TEST_REPORT_V6_2.md` — PASS/FAIL/BLOCKED jadvali.

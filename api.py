@@ -26,6 +26,7 @@ import library
 import db
 import pipeline
 import runner
+import sponsor
 import webvideo
 from i18n import t
 
@@ -567,13 +568,14 @@ async def admin_overview(x_init_data: str = Header("")):
                 for k in sorted(cfg.EDITABLE)}
     series_rows = []
     for s in db.list_series():
-        eps = [{"id": e["id"], "ep": e["ep"], "lang": e["lang"]} for e in db.episodes_of(s["id"])]
+        eps = [{"id": e["id"], "ep": e["ep"], "lang": e["lang"], "vip": bool(e["premium_only"])} for e in db.episodes_of(s["id"])]
+        n_all, n_vip = db.premium_summary(s["id"])
         series_rows.append({
             "id": s["id"], "uz": s["title_uz"], "ru": s["title_ru"],
             "genre": s["genre"] or "", "category": s["category"] or "",
             "desc_uz": s["desc_uz"] or "", "desc_ru": s["desc_ru"] or "",
             "poster": _poster_url(s), "cnt": s["cnt"], "total": s["total_eps"],
-            "episodes": eps,
+            "episodes": eps, "vip_n": n_vip, "vip_total": n_all, "vipfrom": db.premium_rule(s["id"]),
         })
     return {
         "stats": {**db.stats(), "queue": runner.queue.qsize()},
@@ -621,6 +623,43 @@ async def admin_request_done(body: dict, x_init_data: str = Header("")):
         except Exception:
             pass
     return {"ok": True}
+
+
+@app.post("/api/admin/premium")
+async def admin_premium(body: dict, x_init_data: str = Header("")):
+    """Serial/qism Premium boshqaruvi (faqat admin; server tomonida tekshiriladi).
+    mode: all (hammasi Premium, yangi qismlar ham) | free (hammasi bepul) | from (first_free gacha bepul, qolgani Premium) |
+          eps (eps ro'yxatidagi qismlar uchun flag: true/false)."""
+    admin_auth(x_init_data)
+    try:
+        sid = int(body.get("series"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "series")
+    if not db.get_series(sid):
+        raise HTTPException(404, "serial topilmadi")
+    mode = str(body.get("mode") or "")
+    if mode == "all":
+        db.set_premium_from(sid, 0)
+    elif mode == "free":
+        db.set_premium_only(sid, None, False)
+    elif mode == "from":
+        try:
+            n = int(body.get("first_free"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "first_free")
+        if n < 0 or n > 5000:
+            raise HTTPException(400, "first_free oralig'i")
+        db.set_premium_from(sid, n)
+    elif mode == "eps":
+        eps = body.get("eps")
+        if not isinstance(eps, list) or not eps or len(eps) > 500 or not all(isinstance(x, int) for x in eps):
+            raise HTTPException(400, "eps")
+        for x in eps:
+            db.set_premium_only(sid, x, bool(body.get("flag")))
+    else:
+        raise HTTPException(400, "mode")
+    n_all, n_vip = db.premium_summary(sid)
+    return {"ok": True, "total": n_all, "vip": n_vip, "vipfrom": db.premium_rule(sid)}
 
 
 @app.post("/api/admin/grant")
@@ -819,12 +858,27 @@ async def admin_upload_finish(body: dict, x_init_data: str = Header("")):
             raise HTTPException(409, "fayl to'liq emas yoki id noto'g'ri")
         _ad_dir().mkdir(parents=True, exist_ok=True)
         dst = _ad_dir() / f"{fid}.mp4"
+        bak = dst.with_suffix(".bak") if dst.exists() else None      # shu id bilan eski sponsor bo'lsa — almashtirish; xato bo'lsa qaytariladi
+        if bak:
+            await asyncio.to_thread(dst.replace, bak)
         await asyncio.to_thread(part.replace, dst)
+
+        def _undo():
+            dst.unlink(missing_ok=True)
+            if bak and bak.exists():
+                bak.replace(dst)
         try:
             info = await asyncio.to_thread(webvideo.probe, str(dst))        # tez: faqat o'qish
         except Exception:
-            dst.unlink(missing_ok=True)
+            _undo()
             raise HTTPException(422, "video o'qilmadi (ffprobe)")
+        try:      # takror video rad etiladi; yangi video "pre" slotga biriktiriladi (qo'lda JSON yozish shart emas)
+            await asyncio.to_thread(sponsor.attach, fid)
+        except ValueError as e:
+            _undo()
+            raise HTTPException(409, str(e))
+        if bak:
+            bak.unlink(missing_ok=True)
         # Og'ir qism (faststart/qayta kodlash) fonda: so'rov proksi vaqt chegarasiga (~5 daqiqa) tushib qolmasin
         task = asyncio.create_task(_prep_ad(str(dst)))
         _bg_tasks.add(task)
@@ -897,9 +951,30 @@ async def admin_ads_file_delete(fid: str, x_init_data: str = Header("")):
     admin_auth(x_init_data)
     if not ads._ID.match(fid):
         raise HTTPException(400)
+    # slot + fayl + hash birga o'chadi (avval faqat fayl o'chib, slot "yuklanmagan fayl"ga ishora qilib qolardi)
+    slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
+    ids = {x["id"] for x in slots if x.get("file") == fid} | {fid}
+    removed = False
+    for sid_ in ids:
+        removed = sponsor.delete(sid_) or removed
     (_ad_dir() / f"{fid}.mp4").unlink(missing_ok=True)
     _ad_dur_cache.pop(fid, None)
-    return {"ok": True}
+    return {"ok": True, "removed": removed}
+
+
+@app.post("/api/admin/ads/preview")
+async def admin_ads_preview(body: dict, x_init_data: str = Header("")):
+    """Admin sponsor videoni o'zi ko'ra olsin (admin uchun oddiy rejada reklama ko'rsatilmaydi). Haqiqiy fayl va davomiylik qaytadi."""
+    u = admin_auth(x_init_data)
+    fid = str(body.get("file") or "")
+    p = _ad_dir() / f"{fid}.mp4"
+    if not ads._ID.match(fid) or not p.exists():
+        raise HTTPException(404, "sponsor fayli topilmadi")
+    await _ensure_ready(str(p))
+    _ad_dur_cache.pop(fid, None)
+    dur = _ad_file_duration(fid)
+    sp = _sponsor_payload(u["id"], {"id": fid, "file": fid, "skip_after": 0, "link": "", "duration": dur})
+    return {"sponsor": sp, "mb": round(p.stat().st_size / 1048576, 2), "duration": dur}
 
 
 @app.post("/api/admin/category")

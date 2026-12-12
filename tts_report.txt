@@ -1,1 +1,0 @@
-🔊 Ovoz: eski TTS yo'li (ElevenLabs/Edge) — yangi provayderlar sozlanmagan yoki TTS_ENGINE=legacy

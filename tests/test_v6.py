@@ -306,6 +306,7 @@ class AccessAndAdsTests(unittest.TestCase):
         import db
         old = db.get_setting
         saved = os.environ.pop("DUB_ACCESS", None)
+        saved_admins = os.environ.get("ADMIN_IDS")
         try:
             db.get_setting = lambda k: None
             os.environ["ADMIN_IDS"] = "42"
@@ -317,6 +318,10 @@ class AccessAndAdsTests(unittest.TestCase):
             db.get_setting = old
             if saved is not None:
                 os.environ["DUB_ACCESS"] = saved
+            if saved_admins is None:
+                os.environ.pop("ADMIN_IDS", None)
+            else:
+                os.environ["ADMIN_IDS"] = saved_admins
 
     def test_dub_access_validation(self):
         self.assertEqual(cfg.clean_setting("dub_access", "ALL"), "ALL")

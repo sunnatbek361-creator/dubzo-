@@ -472,6 +472,12 @@ def set_premium_from(sid: int, first_free: int) -> int:
     return _x("UPDATE episodes SET premium_only=1 WHERE series_id=? AND ep>?", (sid, first_free), "rowcount")
 
 
+def premium_rule(sid: int):
+    """'N-qismdan keyingilari Premium' qoidasi (yangi yuklangan qismlarga ham qo'llanadi) yoki None."""
+    v = get_setting(f"vipfrom_{sid}")
+    return int(v) if v and v.isdigit() else None
+
+
 def premium_summary(sid: int) -> tuple[int, int]:
     """(jami qism, 👑 qismlar soni) — bir xil qism turli tillarda bir marta sanaladi."""
     r = _x("SELECT COUNT(DISTINCT ep) AS n, COUNT(DISTINCT CASE WHEN premium_only=1 THEN ep END) AS v FROM episodes WHERE series_id=?",

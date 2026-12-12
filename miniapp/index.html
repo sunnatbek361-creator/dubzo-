@@ -81,7 +81,7 @@ video::-internal-media-controls-download-button{display:none}video::-webkit-medi
 </style>
 </head>
 <body oncontextmenu="return false">
-<header><h1>Dub<span class="gold">zo</span></h1>
+<header><h1>Dub<span class="gold">zo</span></h1><button id="hb" onclick="goHome()" aria-label="home" style="flex:0;padding:6px 12px;margin-left:8px">🏠</button>
   <select id="ui"><option value="uz">O'zbekcha</option><option value="ru">Русский</option></select></header>
 <main id="v"></main>
 <nav><button id="n1" class="on" onclick="home()"></button><button id="n2" onclick="premium()"></button><button id="n3" style="display:none" onclick="admin()">🛠 Admin</button></nav>
@@ -97,6 +97,7 @@ video::-internal-media-controls-download-button{display:none}video::-webkit-medi
   <div class="bar">
     <button onclick="seekBy(-10)">⏪ 10s</button>
     <button onclick="seekBy(10)">10s ⏩</button>
+    <button onclick="goHome()" id="bhome" aria-label="home">🏠</button>
     <button onclick="closePl()" id="bclose"></button>
     <button onclick="nextEp()" id="bnext"></button>
   </div>
@@ -142,7 +143,18 @@ $("ui").onchange=e=>{ui=aud=e.target.value;try{localStorage.setItem("ui",ui)}cat
 function nav(i){["n1","n2","n3"].forEach((id,k)=>{const e=$(id);if(e)e.classList.toggle("on",i==k+1)})}
 const fmtDur=Sched.fmtDur;
 
-async function home(){await home_();banners()}
+async function home(){await home_();banners();try{tg.BackButton.hide()}catch(e){}}
+/* Har qanday ekrandan (pleyer, sponsor, eshik oynasi, serial sahifasi, admin, Premium) bosh sahifaga qaytish */
+async function goHome(){
+ try{if(getComputedStyle($("pl")).display!=="none")closePl()}catch(e){}
+ try{if(curFin)curFin(false)}catch(e){}
+ try{$("gate").style.display="none"}catch(e){}
+ try{overlay(false)}catch(e){}
+ try{clearInterval(qT)}catch(e){}
+ nav(1);window.scrollTo(0,0);
+ try{await home()}catch(e){tg.showAlert(t("err"))}
+}
+try{tg.BackButton.onClick(goHome)}catch(e){}
 function bxHTML(b,extra){return b.map(x=>x.network==="image"?`<div class="bx ${extra||""}"><img src="${esc(x.src)}" ${x.link?`onclick="tg.openLink('${esc(x.link)}')"`:""} alt=""></div>`:`<div class="bx ${extra||""}"><iframe sandbox="allow-scripts allow-popups" srcdoc="${esc(x.html)}"></iframe></div>`).join("")}
 async function banners(){
  try{const b=await api("banners");if(!b.length)return;
@@ -198,12 +210,13 @@ async function delDub(id){
 }
 
 async function open_(id){
- overlay(false);
+ overlay(false);try{tg.BackButton.show()}catch(e){}
  const [s,db_]=await Promise.all([api("series/"+id),api("banners?pos=detail").catch(()=>[])]);cur=s;
  const langs=[...new Set(s.episodes.flatMap(e=>e.langs))];if(!langs.includes(aud)&&langs.length)aud=langs[0];
  const cat=s.category||s.genre||"";
  const desc=s["desc_"+ui]||s.desc_uz||s.desc_ru||"";
  $("v").innerHTML=`<div class="pad">
+  <button onclick="goHome()" style="margin-bottom:8px">🏠 ← ${t("home")}</button>
   ${s.poster?`<img class="poster-lg" src="${esc(s.poster)}" alt="">`:""}
   <h2>${esc(s[ui]||s.uz)}</h2>
   ${cat?`<span class="badge">${esc(cat)}</span>`:""}
@@ -445,8 +458,8 @@ function cardPay(plan){
  $("cd_c").onclick=()=>{try{navigator.clipboard.writeText(cardI.raw).then(()=>tg.showAlert(t("card_copied")))}catch(e){tg.showAlert(cardI.raw)}};
  $("cd_s").onclick=()=>{el.style.display="none";try{tg.openTelegramLink(`https://t.me/${cardI.bot}?start=pay_${plan}`)}catch(e){window.open(`https://t.me/${cardI.bot}?start=pay_${plan}`,"_blank")}};
 }
-async function premium(){nav(2);me=await api("me");try{cardI=await api("card")}catch(e){cardI=null}let rf={link:"",count:0,days:0};try{rf=await api("ref")}catch(e){}
- $("v").innerHTML=`<div class="pad"><h2>⭐ Premium</h2><p class="mut">${t("noads")}</p>
+async function premium(){nav(2);try{tg.BackButton.show()}catch(e){}me=await api("me");try{cardI=await api("card")}catch(e){cardI=null}let rf={link:"",count:0,days:0};try{rf=await api("ref")}catch(e){}
+ $("v").innerHTML=`<div class="pad"><button onclick="goHome()" style="margin-bottom:8px">🏠 ← ${t("home")}</button><h2>⭐ Premium</h2><p class="mut">${t("noads")}</p>
  ${me.premium?`<div class="card">${t("active")}${new Date(me.until*1000).toLocaleDateString()}</div>`:""}
  ${Object.entries(cfg.plans||{}).map(([k,p])=>`<div class="card"><b>${t(k)||k}</b><div class="price">${p.stars} ⭐</div>
  <small class="mut">${p.days} ${ui=="ru"?"дн.":"kun"}</small><button class="gb" onclick="buy('${k}')">${t("stars")}</button>
@@ -459,14 +472,14 @@ async function buy(plan){try{const r=await api("invoice",{plan});tg.openInvoice(
 
 let admData=null;
 async function admin(){await admin_();if(me.admin)adminExtras()}
-async function admin_(){
+async function admin_(){try{tg.BackButton.show()}catch(e){}
  if(!me.admin){home();return}
  nav(3);
  try{
   const d=await api("admin/overview"),st=d.stats,cf=d.settings;
   admData=d;
   const catOpts=(d.categories||[]).map(c=>`<option value="${esc(c.uz)}">${esc(c.uz)}</option>`).join("");
-  $("v").innerHTML=`<div class="pad"><h2>🛠 Admin Panel</h2>
+  $("v").innerHTML=`<div class="pad"><button onclick="goHome()" style="margin-bottom:8px">🏠 ← ${t("home")}</button><h2>🛠 Admin Panel</h2>
   <div class="kpis">
    <div class="kpi"><small class="mut">Dublyaj</small><b>${esc(d.backend)} ${d.ready?"✅":"❌"}</b></div>
    <div class="kpi"><small class="mut">Navbat / Bugun</small><b>${st.queue} / ${st.jobs_today}</b></div>
@@ -549,6 +562,12 @@ async function admin_(){
       <input type="file" accept="image/*" onchange="uploadPoster(${s.id},this)">
       ${s.poster?`<button class="db" onclick="delPoster(${s.id})">🖼 Rasmni o'chirish</button>`:""}
       <button class="gb" onclick="saveSer(${s.id})">Saqlash</button>
+      <div style="border:1px solid var(--line);border-radius:10px;padding:8px;margin:8px 0">
+       <b>👑 Premium</b> <small class="mut" id="pv_s_${s.id}">${s.vip_n}/${s.vip_total} qism Premium${s.vipfrom!=null?` · qoida: ${s.vipfrom}-qismdan keyin`:""}</small>
+       <div class="row"><button class="gb" onclick="premSer(${s.id},'all')">👑 Hammasi Premium</button><button class="gb" onclick="premSer(${s.id},'free')">🆓 Hammasi bepul</button></div>
+       <div class="row"><input id="pv_n_${s.id}" type="number" min="0" value="5" placeholder="Bepul qismlar soni"><button class="gb" onclick="premSer(${s.id},'from')">N-qismdan keyin Premium</button></div>
+       <small class="mut">Qism chipini bosing: 👑 ↔ 🆓 (alohida qism). Yangi yuklangan qismlarga «hammasi» va «N-qismdan» qoidalari avtomatik qo'llanadi.</small>
+      </div>
       <div style="border:1px dashed var(--line);border-radius:10px;padding:8px;margin:8px 0">
        <b>⬆️ Qism yuklash</b> <small class="mut">(hajm cheklovisiz, bo'laklab; uzilsa davom etadi)</small>
        <div class="row"><input id="up_ep_${s.id}" type="number" min="1" value="${Math.max(0,...(s.episodes||[]).map(e=>e.ep))+1}" placeholder="Boshlang'ich qism №">
@@ -560,7 +579,7 @@ async function admin_(){
        <button class="gb" id="up_b_${s.id}" onclick="uploadMany(${s.id})">⬆️ Yuklash</button>
        <small class="mut" id="up_s_${s.id}"></small>
       </div>
-      <div>${(s.episodes||[]).map(ep=>`<span class="ep-chip">${ep.ep}-qism (${esc(ep.lang)}) <button class="db" onclick="delEp(${ep.id})">✕</button></span>`).join("")}</div>
+      <div>${(s.episodes||[]).map(ep=>`<span class="ep-chip"><button style="flex:0" onclick="premEp(${s.id},${ep.ep},${ep.vip?0:1})">${ep.vip?"👑":"🆓"}</button> ${ep.ep}-qism (${esc(ep.lang)}) <button class="db" onclick="delEp(${ep.id})">✕</button></span>`).join("")}</div>
      </div>
     </div>
    `).join("")||`<p class="mut">Seriallar yo'q</p>`}
@@ -682,7 +701,7 @@ async function loadAds(){
  try{const d=await api("admin/ads");
   let pretty=d.raw;try{pretty=JSON.stringify(JSON.parse(d.raw),null,1)}catch(e){}
   $("adj").value=pretty;
-  $("adf").innerHTML=d.files.length?d.files.map(f=>`<div><code>${esc(f.file)}</code> · ${f.duration}s · ${f.mb} MB <button class="db" onclick="delAdFile('${esc(f.file)}')">✕</button></div>`).join(""):"<small class='mut'>Sponsor video yo'q</small>"}catch(e){}
+  $("adf").innerHTML=d.files.length?d.files.map(f=>`<div><code>${esc(f.file)}</code> · ${f.duration}s · ${f.mb} MB <button style="flex:0" onclick="previewAd('${esc(f.file)}')">👁 Ko'rish</button> <button class="db" onclick="delAdFile('${esc(f.file)}')">✕</button></div>`).join(""):"<small class='mut'>Sponsor video yo'q</small>"}catch(e){}
 }
 async function saveAds(force){
  try{const r=await apiRaw("admin/ads",{raw:$("adj").value,force:!!force});
@@ -698,7 +717,12 @@ async function uploadAdVideo(){
   st.innerHTML=`✅ Yuklandi: <code>${esc(r.file)}</code> (${Math.round(r.duration)}s). Slotda "file":"${esc(r.file)}" deb yozing.`;loadAds()}
  catch(e){st.textContent="❌ "+e.message}
 }
-async function delAdFile(f){if(!confirm("Sponsor video o'chirilsinmi?"))return;try{await api("admin/ads/file/"+f,null,"DELETE");loadAds()}catch(e){}}
+async function delAdFile(f){if(!confirm("Sponsor video (slot, fayl va hash bilan) o'chirilsinmi?"))return;try{await api("admin/ads/file/"+f,null,"DELETE");loadAds()}catch(e){tg.showAlert("❌ O'chirilmadi: "+e.message)}}
+async function previewAd(f){
+ try{const r=await api("admin/ads/preview",{file:f});
+  const ok=await runSponsor(r.sponsor);
+  tg.showAlert(ok?`✅ Sponsor ijro etildi (${Math.round(r.duration)}s, ${r.mb} MB)`:"❌ Sponsor video ijro etilmadi (fayl brauzerga mos emas yoki yuklanmadi)")}
+ catch(e){tg.showAlert("❌ "+e.message)}}
 function adminExtras(){
  $("v").insertAdjacentHTML("afterbegin",`<div class="pad"><div class="card qm" id="qmon">⚙️ Navbat yuklanmoqda...</div>
   <div class="card"><b>📣 Reklama joylari</b>
@@ -719,6 +743,13 @@ async function delCat(id){try{await api(`admin/category/${id}`,null,"DELETE");ad
 async function grantAdm(ok){try{await api("admin/grant",{user_id:+$("p_id").value,days:ok?+$("p_d").value:0});tg.showAlert("✅ OK");admin()}catch(e){tg.showAlert(t("err"))}}
 async function addSer(){try{await api("admin/series",{title_uz:$("s_uz").value,title_ru:$("s_ru").value,category:$("s_cat").value,genre:$("s_gn").value,total_eps:+$("s_ep").value,desc_uz:$("s_duz").value,desc_ru:$("s_dru").value});tg.showAlert("✅ Qo'shildi");admin()}catch(e){tg.showAlert(t("err"))}}
 async function saveSer(id){try{await api(`admin/series/${id}/update`,{title_uz:$("se_uz_"+id).value,title_ru:$("se_ru_"+id).value,category:$("se_cat_"+id).value,genre:$("se_gn_"+id).value,total_eps:+$("se_ep_"+id).value,desc_uz:$("se_duz_"+id).value,desc_ru:$("se_dru_"+id).value});tg.showAlert("✅ Saqlandi");admin()}catch(e){tg.showAlert(t("err"))}}
+async function premSer(id,mode){
+ const body={series:id,mode};
+ if(mode==="from"){const n=parseInt($("pv_n_"+id).value,10);if(isNaN(n)||n<0){tg.showAlert("Bepul qismlar sonini kiriting");return}body.first_free=n}
+ if(mode==="all"&&!confirm("Serialning hamma qismi (va keyin yuklanadiganlari) Premium bo'ladi. Davom etasizmi?"))return;
+ try{await api("admin/premium",body);tg.showAlert("✅ Saqlandi");admin()}catch(e){tg.showAlert("❌ Premium saqlanmadi: "+e.message)}}
+async function premEp(id,ep,flag){
+ try{await api("admin/premium",{series:id,mode:"eps",eps:[ep],flag:!!flag});admin()}catch(e){tg.showAlert("❌ "+e.message)}}
 async function delSer(id){if(!confirm("Serial va barcha qismlar o'chirilsinmi?"))return;try{await api(`admin/series/${id}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
 async function delEp(eid){if(!confirm("Qism o'chirilsinmi?"))return;try{await api(`admin/episode/${eid}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
 function uploadPoster(id,inp){

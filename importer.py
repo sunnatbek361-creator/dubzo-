@@ -2,7 +2,7 @@
 
 Asosiy qoidalar:
 - qaysi qismdan davom etish bazadan aniqlanadi (mavjud qismlar qayta yuklanmaydi, takror yaratilmaydi);
-- har bir qism alohida holatga ega (source_items: pending/downloading/dubbing/done/failed/no_source) — xato bo'lsa
+- har bir qism alohida holatga ega (source_items: pending/downloading/dubbing/done/failed/waiting_source) — xato bo'lsa
   faqat o'sha qism qayta ishlanadi, butun serial emas;
 - bir xil video (sha1) ikki marta dublyaj qilinmaydi;
 - qayta ishga tushganda tugamagan qismlar tiklanadi (resume).
@@ -195,9 +195,9 @@ async def process_episode(bot, chat_id: int, user_id: int, adapter: sources.Adap
     try:
         url = ep_ref.video_url or await adapter.find_video(ep_ref, netsafe.fetch)
         if not url:
-            db.source_item_set(ssid, n, status="no_source",
-                               error="sahifada ochiq (login/to'lovsiz) video fayl topilmadi — himoya aylanib o'tilmaydi")
-            return "no_source"
+            db.source_item_set(ssid, n, status="waiting_source",
+                               error="Video manbasi kutilmoqda: sahifada ochiq (login/to'lovsiz) video fayl topilmadi — himoya aylanib o'tilmaydi")
+            return "waiting_source"
         db.source_item_set(ssid, n, video_url=url, status="downloading", attempts=(_attempts(ssid, n) + 1), error="")
         free = shutil.disk_usage(work).free
         if free < 600 * 1024 * 1024:
@@ -251,7 +251,7 @@ async def run_import(bot, chat_id: int, user_id: int, info: sources.SourceInfo, 
     for n in numbers:                                     # avval hammasi "pending" bo'lib yoziladi (restartdan keyin tiklanadi)
         e = by_num[n]
         db.source_item_set(ssid, n, page_url=e.page_url, video_url=e.video_url, status="pending", chat_id=chat_id)
-    res = {"done": 0, "cached": 0, "failed": 0, "no_source": 0}
+    res = {"done": 0, "cached": 0, "failed": 0, "waiting_source": 0}
     for i, n in enumerate(numbers, 1):
         st = await process_episode(bot, chat_id, user_id, adapter, ssid, sid, by_num[n], queue=queue, job_cls=job_cls, redo=redo)
         res[st] = res.get(st, 0) + 1
@@ -264,7 +264,7 @@ async def run_import(bot, chat_id: int, user_id: int, info: sources.SourceInfo, 
 
 def _label(st: str) -> str:
     return {"done": "✅ tayyor", "cached": "♻️ bir xil video (qayta dublyaj qilinmadi)", "failed": "❌ xato (/importstatus)",
-            "no_source": "⚠️ ochiq video manbasi yo'q"}.get(st, st)
+            "waiting_source": "⏳ Video manbasi kutilmoqda (ochiq fayl topilmadi)"}.get(st, st)
 
 
 def status_text(source_id: str = "") -> str:
@@ -277,7 +277,7 @@ def status_text(source_id: str = "") -> str:
         counts: dict[str, int] = {}
         for it in items:
             counts[it["status"]] = counts.get(it["status"], 0) + 1
-        errs = [f"  {it['episode_number']}: {it['error'][:90]}" for it in items if it["status"] in ("failed", "no_source") and it["error"]][:6]
+        errs = [f"  {it['episode_number']}: {it['error'][:90]}" for it in items if it["status"] in ("failed", "waiting_source") and it["error"]][:6]
         out.append(f"№{s['series_id']} {s['source_id']}\n" + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
                    + ("\n" + "\n".join(errs) if errs else ""))
     return "\n\n".join(out) or "Import tarixi yo'q."

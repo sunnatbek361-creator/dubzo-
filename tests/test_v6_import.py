@@ -116,6 +116,48 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(info.episodes[0].number, 14)
 
 
+class ParsingFormTests(unittest.TestCase):
+    def test_episode_number_forms(self):
+        from sources.htmlparse import episode_number as en
+        for text, want in [("Episode 1", 1), ("EP 2", 2), ("1-qism", 1), ("3", 3), ("07", 7), ("E05", 5), ("Серия 4", 4), ("Ep.12", 12)]:
+            self.assertEqual(en(text, ""), want, text)
+        self.assertEqual(en("Watch", "https://onshort.net/x/episode-9/"), 9)
+        for text in ("About", "2025 Movies are here", "Season", ""):
+            self.assertIsNone(en(text, ""), text)
+
+    def _load(self, html):
+        a = sources.find_adapter("https://onshort.net/x/")
+        u = "https://onshort.net/x/"
+        return asyncio.run(a.load(u, _fetch_map({u: (u, html)})))
+
+    def test_plain_numbers_links(self):
+        html = b"<title>Show</title><a href='/x/1/'>1</a><a href='/x/2/'>2</a><a href='/x/10/'>10</a><a href='/x/about/'>About</a>"
+        self.assertEqual([e.number for e in self._load(html).episodes], [1, 2, 10])
+
+    def test_range_without_links_marks_waiting(self):
+        html = b"<title>Show</title><h2>All Episodes (1\xe2\x80\x935 episodes)</h2><a href='/x/ep-2/'>Episode 2</a>"
+        info = self._load(html)
+        self.assertEqual([e.number for e in info.episodes], [1, 2, 3, 4, 5])
+        self.assertEqual(info.episodes[1].page_url, "https://onshort.net/x/ep-2/")
+        self.assertEqual(info.episodes[0].page_url, "")                   # havolasiz — video manbasi kutiladi
+        self.assertTrue(any("kutilmoqda" in n for n in info.notes))
+
+    def test_json_embedded_list(self):
+        html = (b"<title>Show</title><script id='__NEXT_DATA__' type='application/json'>"
+                b'{"props":{"eps":[{"episode":1,"url":"/x/e1/"},{"episode":2,"url":"/x/e2/","video":"/m/2.mp4"},'
+                b'{"episode":3,"url":"https://evil.example/e3"}]}}</script>')
+        info = self._load(html)
+        by = {e.number: e for e in info.episodes}
+        self.assertEqual(sorted(by), [1, 2, 3])
+        self.assertEqual(by[2].video_url, "https://onshort.net/m/2.mp4")
+        self.assertEqual(by[3].page_url, "")                              # tashqi domen qabul qilinmaydi
+
+    def test_nothing_found_explains_js(self):
+        info = self._load(b"<title>Show</title><div id='app'></div>")
+        self.assertEqual(info.episodes, [])
+        self.assertTrue(any("JavaScript" in n for n in info.notes))
+
+
 class PlanTests(unittest.TestCase):
     def test_resume_after_manual_14(self):
         usable = set(range(1, 15))                     # 1–13 qo'lda, 14 oxirgisi
@@ -199,11 +241,11 @@ plan = importer.make_plan([e.number for e in info.episodes], importer.usable_epi
 assert plan.numbers == [3, 4, 5, 6] and plan.skipped_existing == [1, 2], plan
 res = asyncio.run(importer.run_import(Bot(), 1, 1, info, adapter, sid, plan.numbers, queue=q, job_cls=lambda *a, **k: types.SimpleNamespace(
     chat_id=a[0], user_id=a[1], lang=a[2], file_id=a[3], target=a[4], mode=a[5], series_id=a[6], ep=a[7], **k)))
-assert res == {"done": 1, "cached": 1, "failed": 1, "no_source": 1}, res
+assert res == {"done": 1, "cached": 1, "failed": 1, "waiting_source": 1}, res
 assert [j.ep for j in q.jobs] == [3], [j.ep for j in q.jobs]            # faqat 3 dublyajga ketdi; 6 — bir xil video (cache)
 assert not any(u.endswith(("1.mp4", "2.mp4")) for u in downloads), downloads   # mavjud qismlar qayta yuklanmadi
 rows = {i["episode_number"]: i["status"] for i in db.source_items(db.source_series_get("onshort:t")["id"])}
-assert rows == {3: "done", 4: "no_source", 5: "failed", 6: "done"}, rows
+assert rows == {3: "done", 4: "waiting_source", 5: "failed", 6: "done"}, rows
 eps = [e["ep"] for e in db.episodes_of(sid)]; assert eps == sorted(set(eps)) == [1, 2, 3], eps      # takror yo'q
 # qayta ishga tushirish: faqat qolgan (failed) qismni qayta urinish; 1,2,3 tegilmaydi
 before = len(downloads)
