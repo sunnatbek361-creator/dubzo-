@@ -59,34 +59,101 @@ async def store_episode(bot, src: str, job: Job):
     except Exception:
         logging.exception("webvideo (qism) ishlamadi — fayl asl holida saqlandi")
     duration = (await _shrink(str(dest))) or duration
+    await asyncio.to_thread(webvideo.log_diagnosis, str(dest), f"s{job.series_id}e{job.ep:03d}")   # majburiy A/V diagnostika logi
     msg_id, file_id = 0, ""
-    backup = runner.parse_chat_id(cfg.get("backup_channel_id"))
+    backup = runner.parse_chat_id(cfg.get("backup_channel_id")) if backup_enabled() else None
+    vhash = ""
+    try:
+        vhash = await asyncio.to_thread(_sha1, str(dest))
+        for o in db.episodes_by_vhash(vhash):          # bir xil video boshqa raqam ostida bormi? (noto'g'ri raqamlash)
+            if (o["series_id"], o["ep"], o["lang"]) != (job.series_id, job.ep, job.target):
+                await _safe_msg(bot, job.chat_id, f"⚠️ Bu video allaqachon {o['ep']}-qism sifatida saqlangan (s{o['series_id']}). "
+                                f"{job.ep}-qism raqami to'g'riligini tekshiring.")
+                break
+    except Exception:
+        logging.warning("video hash hisoblanmadi", exc_info=True)
+    ok_backup = False
     if backup is not None:
         await backup_series(bot, job.series_id)       # poster + tavsif ham zaxirada bo'lsin
-        s = db.get_series(job.series_id)
-        send_src = str(dest)
-        shrunk_tmp = None
         try:
-            # Bot API faqat <=20 MB faylni qaytarib yuklaydi: imkon bo'lsa zaxira nusxani 19 MB ga sig'diramiz
-            dur = duration or 0.0
-            limit_mb = 19 if dur and (19 * 8 * 1024 * 0.92 / dur - 128) >= 250 else 49
-            if dest.stat().st_size > limit_mb * 1024 * 1024:
-                shrunk_tmp = await asyncio.to_thread(pipeline.shrink, str(dest), limit_mb)
-                send_src = shrunk_tmp
-            sent = await bot.send_video(
-                backup, _fsinput(send_src), protect_content=str(cfg.get("backup_protect", "0")) == "1",
-                caption=episode_tag(job.series_id, job.ep, job.target) + f"\n{s['title_uz']} — {job.ep}-qism")
-            msg_id, file_id = sent.message_id, sent.video.file_id
+            msg_id, file_id = await _backup_send(bot, backup, str(dest), duration, job.series_id, job.ep, job.target)
+            ok_backup = True
         except Exception as e:
             logging.exception("backup failed")
-            try:
-                await bot.send_message(job.chat_id, f"⚠️ Backup kanalga yuborilmadi: {type(e).__name__}: {str(e)[:160]}")
-            except Exception:
-                pass
-        finally:
-            if shrunk_tmp and shrunk_tmp != str(dest):
-                Path(shrunk_tmp).unlink(missing_ok=True)
+            db.backup_queue_add(job.series_id, job.ep, job.target, f"{type(e).__name__}: {e}")   # keyinroq qayta uriniladi
+            await _safe_msg(bot, job.chat_id, f"⚠️ Backup kanalga yuborilmadi (navbatda qoldi, /bkch retry): {type(e).__name__}: {str(e)[:160]}")
     db.upsert_episode(job.series_id, job.ep, job.target, str(dest), msg_id, file_id, duration)
+    row = db.get_episode(job.series_id, job.ep, job.target)
+    if row:
+        if vhash:
+            db.set_episode_vhash(row["id"], vhash)
+        if ok_backup:
+            db.mark_backup_ok(row["id"])
+            db.backup_queue_del(job.series_id, job.ep, job.target)
+
+
+def backup_enabled() -> bool:
+    return str(cfg.get("backup_enabled", "1")) != "0"
+
+
+def _sha1(path: str) -> str:
+    import hashlib
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+async def _safe_msg(bot, chat_id, text):
+    try:
+        await bot.send_message(chat_id, text)
+    except Exception:
+        pass
+
+
+async def _backup_send(bot, backup, path: str, duration: float, sid: int, ep: int, lang: str) -> tuple[int, str]:
+    """Bitta qismni zaxira kanalga TO'G'RI yorliq (🆔 DZ-s{sid}-e{ep}-{lang}) bilan yuboradi. (message_id, file_id)."""
+    s = db.get_series(sid)
+    send_src, shrunk_tmp = path, None
+    try:
+        # Bot API faqat <=20 MB faylni qaytarib yuklaydi: imkon bo'lsa zaxira nusxani 19 MB ga sig'diramiz
+        dur = duration or 0.0
+        limit_mb = 19 if dur and (19 * 8 * 1024 * 0.92 / dur - 128) >= 250 else 49
+        if Path(path).stat().st_size > limit_mb * 1024 * 1024:
+            shrunk_tmp = await asyncio.to_thread(pipeline.shrink, path, limit_mb)
+            send_src = shrunk_tmp
+        sent = await bot.send_video(
+            backup, _fsinput(send_src), protect_content=str(cfg.get("backup_protect", "0")) == "1",
+            caption=episode_tag(sid, ep, lang) + f"\n{s['title_uz']} — {ep}-qism")
+        return sent.message_id, sent.video.file_id
+    finally:
+        if shrunk_tmp and shrunk_tmp != path:
+            Path(shrunk_tmp).unlink(missing_ok=True)
+
+
+async def retry_backups(bot) -> dict:
+    """Navbatda qolgan (yuborilmagan) zaxira vazifalarini qayta urinadi. Qism fayli yo'q bo'lsa — o'tkazib yuboriladi."""
+    res = {"ok": 0, "fail": 0, "skip": 0}
+    backup = runner.parse_chat_id(cfg.get("backup_channel_id"))
+    if backup is None or not backup_enabled():
+        return res
+    for q in db.backup_queue_list():
+        row = db.get_episode(q["series_id"], q["ep"], q["lang"])
+        if not row or not row["path"] or not Path(row["path"]).exists():
+            res["skip"] += 1
+            continue
+        try:
+            msg_id, fid = await _backup_send(bot, backup, row["path"], float(row["duration"] or 0), q["series_id"], q["ep"], q["lang"])
+            db.set_episode_backup(row["id"], msg_id, fid)
+            db.mark_backup_ok(row["id"])
+            db.backup_queue_del(q["series_id"], q["ep"], q["lang"])
+            res["ok"] += 1
+        except Exception as e:
+            logging.warning("backup qayta urinish xatosi s%s e%s", q["series_id"], q["ep"], exc_info=True)
+            db.backup_queue_add(q["series_id"], q["ep"], q["lang"], f"{type(e).__name__}: {e}")
+            res["fail"] += 1
+    return res
 
 
 def _fsinput(path: str):

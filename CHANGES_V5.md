@@ -70,3 +70,19 @@
 - `/lib` — qismlar holati (✅ fayl · ☁️ faqat zaxirada · ❌ yo'q · 👑); `/fixlayout` — fayllarni s<serial>/e<qism>_<til>.mp4 tartibiga keltiradi.
 - `backup_protect` (standart 0): zaxira videolari forward qilinadigan bo'ladi (qayta indekslash uchun).
 - `/sponsor` yoki zaxira forward izohli video endi dublyaj sifatida qabul qilinmaydi (IsDubMedia filtri).
+
+## v6.0 (Upgrade Dubzo to v6.0 - Premium, Auto Episodes, AI Dubbing and Source Integration)
+
+**Yangi:**
+- `netsafe.py` — SSRF himoyasi (private/loopback/link-local IP, localhost, `.internal`, port, credentials, redirect qayta tekshiruvi), xavfsiz yuklash (hajm chegarasi; 401/402/403 = himoyalangan, aylanib o'tilmaydi).
+- `sources/` — manba adapterlari (`onshort`, `direct` .mp4). **ONShort adapteri haqiqiy saytda SINALMAGAN** (sandbox ruxsat bermadi); testlar HTML fixture bilan.
+- `importer.py` + `/import`, `/importstatus` — qaysi qismdan davom etish: `auto` (mavjud bo'lmaganlar), `from N`, `only 3,5-7`, `redo 14`, `sid=`; mavjud qismlar qayta yuklanmaydi, takror qism yaratilmaydi; sha1 cache; har qism alohida holat (`source_items`); xato faqat shu qismni yiqitadi; restartdan keyin tugamagan qismlar tiklanadi. Boshlashdan oldin huquq tasdig'i.
+- Admin tashlagan qo'llab-quvvatlanadigan havola avtomatik `/import` rejasiga yo'naltiriladi.
+- Sponsor: sha1 bo'yicha takror rad etish, `/sponsors`, `/sponsordel`, yuklash SSRF himoyali.
+- Zaxira kanal: `/bkch` (holat+tekshirish, on/off, main/backup ID, retry, unknown, set); `backup_queue` (yuborilmaganlar qayta uriniladi, startda ham), `backup_unknown` (raqami noaniq — admin tasdig'i), qism hash (`vhash`) va oxirgi muvaffaqiyatli zaxira vaqti.
+- Vaqt kodi: `webvideo.diagnose/sync_problems/log_diagnosis`; A/V siljish yoki uzunlik farqi bo'lsa `ensure_web_ready` avtomatik tuzatadi (`syncfix`); har qism uchun `[sync]` log.
+- Mini App: `api()` vaqt chegarasi + takroriy so'rovni bloklash; `MINIAPP_BUTTONS.md` (statik jadval).
+
+**Testlar:** tests/test_v6_import.py, test_v6_sync.py, test_v6_backup.py, test_v6_miniapp_static.py.
+
+**Bajarilmadi / sinalmagan:** haqiqiy ONShort, Telegram WebView/Android, Telegramga yuborilgan video davomiyligi, haqiqiy Telegram zaxira yuborish/tiklash, diarizatsiya embedding (jins ajratish F0 + Gemini bilan qoldi), `fit_clip` chidamlilik tuzatishi va Gemini 2-kalit zaxirasi (xavfsizlik tekshiruvi bloklagan).

@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS episodes(
 CREATE TABLE IF NOT EXISTS dubs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT,
   target TEXT, mode TEXT, path TEXT, duration REAL DEFAULT 0, created INTEGER);
+CREATE TABLE IF NOT EXISTS source_series(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT UNIQUE, adapter TEXT, url TEXT, series_id INTEGER, created INTEGER);
+CREATE TABLE IF NOT EXISTS source_items(
+  source_series_id INTEGER, episode_number INTEGER, page_url TEXT DEFAULT '', video_url TEXT DEFAULT '',
+  status TEXT DEFAULT 'pending', error TEXT DEFAULT '', attempts INTEGER DEFAULT 0, sha1 TEXT DEFAULT '',
+  chat_id INTEGER DEFAULT 0, updated INTEGER DEFAULT 0, PRIMARY KEY(source_series_id, episode_number));
+CREATE TABLE IF NOT EXISTS backup_queue(
+  series_id INTEGER, ep INTEGER, lang TEXT, attempts INTEGER DEFAULT 0, error TEXT DEFAULT '', created INTEGER,
+  PRIMARY KEY(series_id, ep, lang));
+CREATE TABLE IF NOT EXISTS backup_unknown(
+  msg_id INTEGER PRIMARY KEY, file_id TEXT, duration REAL DEFAULT 0, caption TEXT DEFAULT '', note TEXT DEFAULT '',
+  created INTEGER, resolved INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, plan TEXT, days INTEGER, amount INTEGER,
   status TEXT DEFAULT 'wait', file_id TEXT DEFAULT '', created INTEGER, decided INTEGER DEFAULT 0, admin_id INTEGER DEFAULT 0);
@@ -43,6 +55,8 @@ _MIGRATIONS = (
     "ALTER TABLE series ADD COLUMN category TEXT DEFAULT ''",
     "ALTER TABLE series ADD COLUMN poster TEXT DEFAULT ''",
     "ALTER TABLE episodes ADD COLUMN duration REAL DEFAULT 0",
+    "ALTER TABLE episodes ADD COLUMN vhash TEXT DEFAULT ''",
+    "ALTER TABLE episodes ADD COLUMN backup_ts INTEGER DEFAULT 0",
     "ALTER TABLE series ADD COLUMN poster_fid TEXT DEFAULT ''",
     "ALTER TABLE series ADD COLUMN meta_sig TEXT DEFAULT ''",
     "ALTER TABLE episodes ADD COLUMN premium_only INTEGER DEFAULT 0",
@@ -486,3 +500,99 @@ def decide_payment(pid: int, status: str, admin_id: int) -> bool:
     n = _x("UPDATE payments SET status=?,decided=?,admin_id=? WHERE id=? AND status='wait'",
            (status, int(time.time()), admin_id, pid), "rowcount")
     return bool(n)
+
+
+# ---------- manba (source) importi: qaysi qism qaysi holatda ----------
+def source_series_get(source_id: str):
+    return _x("SELECT * FROM source_series WHERE source_id=?", (source_id,), "one")
+
+
+def source_series_link(source_id: str, adapter: str, url: str, series_id: int) -> int:
+    _x("INSERT INTO source_series(source_id,adapter,url,series_id,created) VALUES(?,?,?,?,?) "
+       "ON CONFLICT(source_id) DO UPDATE SET url=excluded.url, series_id=excluded.series_id",
+       (source_id, adapter, url, series_id, int(time.time())))
+    return source_series_get(source_id)["id"]
+
+
+def source_item_set(ssid: int, ep: int, **kw):
+    """Qismni yaratadi/yangilaydi (bir (serial, qism) uchun faqat bitta yozuv: takror yaratilmaydi)."""
+    cols = {"page_url", "video_url", "status", "error", "attempts", "sha1", "chat_id"}
+    bad = set(kw) - cols
+    if bad:
+        raise ValueError(f"noma'lum ustun: {bad}")
+    _x("INSERT OR IGNORE INTO source_items(source_series_id,episode_number,updated) VALUES(?,?,?)", (ssid, ep, int(time.time())))
+    if kw:
+        sets = ",".join(f"{k}=?" for k in kw)
+        _x(f"UPDATE source_items SET {sets},updated=? WHERE source_series_id=? AND episode_number=?",
+           (*kw.values(), int(time.time()), ssid, ep))
+
+
+def source_items(ssid: int):
+    return _x("SELECT * FROM source_items WHERE source_series_id=? ORDER BY episode_number", (ssid,), "all")
+
+
+def source_item_by_sha(sha1: str, exclude_ssid: int = 0, exclude_ep: int = 0):
+    return _x("SELECT * FROM source_items WHERE sha1=? AND status='done' AND NOT (source_series_id=? AND episode_number=?) LIMIT 1",
+              (sha1, exclude_ssid, exclude_ep), "one")
+
+
+def source_unfinished():
+    """Qayta ishga tushganda tiklash uchun: tugamagan qismlar (pending/downloading/dubbing)."""
+    return _x("SELECT i.*, s.adapter, s.series_id, s.url AS surl FROM source_items i JOIN source_series s ON s.id=i.source_series_id "
+              "WHERE i.status IN ('pending','downloading','dubbing') ORDER BY i.source_series_id, i.episode_number", (), "all")
+
+
+# ---- zaxira kanal: qayta urinish navbati, raqami aniqlanmagan videolar, qism hash/vaqti ----
+def backup_queue_add(sid: int, ep: int, lang: str, error: str = ""):
+    _x("INSERT INTO backup_queue(series_id,ep,lang,attempts,error,created) VALUES(?,?,?,1,?,?) "
+       "ON CONFLICT(series_id,ep,lang) DO UPDATE SET attempts=attempts+1, error=excluded.error",
+       (sid, ep, lang, error[:300], int(time.time())))
+
+
+def backup_queue_del(sid: int, ep: int, lang: str):
+    _x("DELETE FROM backup_queue WHERE series_id=? AND ep=? AND lang=?", (sid, ep, lang))
+
+
+def backup_queue_list():
+    return _x("SELECT * FROM backup_queue ORDER BY created", (), "all")
+
+
+def backup_unknown_add(msg_id: int, file_id: str, duration: float, caption: str, note: str):
+    _x("INSERT OR IGNORE INTO backup_unknown(msg_id,file_id,duration,caption,note,created) VALUES(?,?,?,?,?,?)",
+       (msg_id, file_id, float(duration or 0), (caption or "")[:300], note[:200], int(time.time())))
+
+
+def backup_unknown_list(open_only: bool = True):
+    q = "SELECT * FROM backup_unknown" + (" WHERE resolved=0" if open_only else "") + " ORDER BY msg_id"
+    return _x(q, (), "all")
+
+
+def backup_unknown_get(msg_id: int):
+    return _x("SELECT * FROM backup_unknown WHERE msg_id=?", (msg_id,), "one")
+
+
+def backup_unknown_resolve(msg_id: int):
+    _x("UPDATE backup_unknown SET resolved=1 WHERE msg_id=?", (msg_id,))
+
+
+def set_episode_vhash(eid: int, vhash: str):
+    _x("UPDATE episodes SET vhash=? WHERE id=?", (vhash, eid))
+
+
+def mark_backup_ok(eid: int):
+    _x("UPDATE episodes SET backup_ts=? WHERE id=?", (int(time.time()), eid))
+    set_setting("backup_last_ok", str(int(time.time())))
+
+
+def backup_stats() -> dict:
+    r = _x("SELECT COUNT(*) AS n, SUM(CASE WHEN file_id!='' THEN 1 ELSE 0 END) AS withfid, "
+           "SUM(CASE WHEN backup_msg>0 THEN 1 ELSE 0 END) AS withmsg FROM episodes", (), "one")
+    return {"episodes": r["n"] or 0, "with_file_id": r["withfid"] or 0, "with_msg": r["withmsg"] or 0,
+            "queued": len(backup_queue_list()), "unknown": len(backup_unknown_list()),
+            "last_ok": int(get_setting("backup_last_ok") or 0)}
+
+
+def episodes_by_vhash(vhash: str):
+    if not vhash:
+        return []
+    return _x("SELECT series_id,ep,lang FROM episodes WHERE vhash=?", (vhash,), "all")

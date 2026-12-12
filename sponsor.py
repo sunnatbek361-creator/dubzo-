@@ -1,9 +1,9 @@
 """Sponsor (reklama) videoni bot orqali qo'shish: fayl yoki to'g'ridan-to'g'ri havola → brauzerga tayyor mp4 + tayyor slot."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import re
 import shutil
 import time
 from pathlib import Path
@@ -11,6 +11,7 @@ from pathlib import Path
 import ads
 import config as cfg
 import db
+import netsafe
 import webvideo
 
 MAX_URL_MB = 300
@@ -33,6 +34,10 @@ def register(src: str, link: str = "") -> dict:
         raise ValueError("videoning davomiyligi aniqlanmadi")
     if link and not link.startswith(("https://", "http://")):
         raise ValueError("link http(s):// bilan boshlanishi kerak")
+    sha = _sha1(src)
+    hashes = _hashes()
+    if sha in hashes:                       # bir xil videoni takror qo'shmaymiz
+        raise ValueError(f"bu video allaqachon qo'shilgan ({hashes[sha]}). Almashtirish uchun avval /sponsordel {hashes[sha]}")
     fid = f"sp{int(time.time()) % 10_000_000}"
     d = ad_dir()
     d.mkdir(parents=True, exist_ok=True)
@@ -58,25 +63,57 @@ def register(src: str, link: str = "") -> dict:
             "strict": False, "skip_after": 5, "title": "Sponsor", "link": link, "duration": round(dur, 1)}
     slots.append(ads.validate_slot(slot))
     db.set_setting("ad_slots", json.dumps(slots[: ads.MAX_SLOTS], ensure_ascii=False))
+    hashes[sha] = fid
+    db.set_setting("sponsor_hashes", json.dumps(hashes))
     return {"id": fid, "file": fid, "duration": dur, "mb": dst.stat().st_size / 1048576}
 
 
-async def download_url(url: str, dest: str, max_mb: int = MAX_URL_MB) -> None:
-    """To'g'ridan-to'g'ri video havolasini (mp4) oqim bilan yuklaydi; hajm cheklangan."""
-    import aiohttp
-    if not re.match(r"^https?://", url or ""):
-        raise ValueError("havola http(s):// bilan boshlanishi kerak")
-    total = 0
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=900, connect=30)) as s:
-        async with s.get(url, allow_redirects=True) as r:
-            if r.status != 200:
-                raise ValueError(f"havola HTTP {r.status} qaytardi")
-            ct = (r.headers.get("Content-Type") or "").lower()
-            if ct.startswith("text/html"):
-                raise ValueError("havola video emas (sahifa). To'g'ridan-to'g'ri .mp4 havola kerak")
-            with open(dest, "wb") as f:
-                async for chunk in r.content.iter_chunked(1 << 20):
-                    total += len(chunk)
-                    if total > max_mb * 1048576:
-                        raise ValueError(f"fayl {max_mb} MB dan katta")
-                    f.write(chunk)
+def _sha1(path: str) -> str:
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _hashes() -> dict:
+    try:
+        return dict(json.loads(db.get_setting("sponsor_hashes") or "{}"))
+    except Exception:
+        return {}
+
+
+def list_sponsors() -> list[dict]:
+    slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
+    out = []
+    for sl in slots:
+        if sl.get("network") != "video":
+            continue
+        f = ad_dir() / f"{sl.get('file')}.mp4"
+        out.append({"id": sl["id"], "file": sl.get("file"), "enabled": bool(sl.get("enabled", True)),
+                    "position": sl.get("position"), "mb": f.stat().st_size / 1048576 if f.exists() else 0.0,
+                    "exists": f.exists(), "link": sl.get("link", "")})
+    return out
+
+
+def delete(sid: str) -> bool:
+    """Sponsor slotini, faylini va hash yozuvini o'chiradi."""
+    slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
+    keep = [x for x in slots if x["id"] != sid]
+    if len(keep) == len(slots):
+        return False
+    gone = next(x for x in slots if x["id"] == sid)
+    db.set_setting("ad_slots", json.dumps(keep, ensure_ascii=False))
+    if gone.get("file") and not any(x.get("file") == gone["file"] for x in keep):
+        (ad_dir() / f"{gone['file']}.mp4").unlink(missing_ok=True)
+    hashes = {k: v for k, v in _hashes().items() if v != sid}
+    db.set_setting("sponsor_hashes", json.dumps(hashes))
+    return True
+
+
+async def download_url(url: str, dest: str, max_mb: int = MAX_URL_MB, *, resolver=netsafe.resolve_host) -> None:
+    """To'g'ridan-to'g'ri video havolasini yuklaydi (SSRF himoyasi, redirectlar qayta tekshiriladi)."""
+    try:
+        await netsafe.download(url, dest, max_mb=max_mb, resolver=resolver)
+    except netsafe.UnsafeURL as e:
+        raise ValueError(str(e))

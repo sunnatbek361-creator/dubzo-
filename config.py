@@ -44,6 +44,7 @@ DEFAULTS = {
     "el_voices_male": "", "el_voices_female": "",   # ElevenLabs voice_id lar (vergul bilan): personajlar ovozi
     "max_upload_mb": "3000",
     "gate_on": "0", "gate_channel": "", "gate_methods": "pay,sub,ad",   # ko'rish eshigi: Premium | kanalga obuna | reklama
+    "backup_enabled": "1",     # 0 = zaxira kanalga yuborish o'chiq
     "backup_protect": "0",        # 1 = zaxira kanaldagi videolar ko'chirib/forward qilib bo'lmaydi (qayta indekslashga xalaqit beradi)
     "store_compress": "1",        # 1 = saqlanadigan videolar 720p/CRF27 ga siqiladi (joy tejash)
     "video_delivery": "app",      # app = oddiy foydalanuvchiga video FAQAT Mini App'da; both = chatga ham yuboriladi (admin doim ikkalasini oladi)
@@ -59,7 +60,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "dub_langs", "max_speakers", "el_clone", "el_voices_male", "el_voices_female",
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
-            "adsgram_block_id", "backup_channel_id", "webapp_url", "public_url", "auto_tunnel",
+            "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
             "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 

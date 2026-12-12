@@ -72,7 +72,7 @@ HELP = """🛠 Admin buyruqlari
 /set dub_langs uz — foydalanuvchi dublyaj tillari (uz yoki uz,ru)
 
 /newseries, /series, /delseries ID, /delepisode ID
-/backup, /restore (zaxira .db ni tiklash), /restorevideos, /disk, /lib, /fixlayout, /reindex, /compress, /sponsor, /trdesc, /gemini, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
+/backup, /restore (zaxira .db ni tiklash), /restorevideos, /bkch, /disk, /import, /importstatus, /sponsors, /sponsordel, /lib, /fixlayout, /reindex, /compress, /sponsor, /trdesc, /gemini, /vip, /card, /cardprice, /payments, /requests, /done ID, /stats"""
 
 
 def _panel_kb() -> InlineKeyboardMarkup:
@@ -941,11 +941,81 @@ def _backup_chat():
 
 def _index_video(msg_id: int, caption: str, vid) -> tuple[str, str]:
     """Zaxira kanaldagi bitta video xabarini qismga bog'laydi (yorliq/nom bo'yicha). (holat, izoh)."""
+    dur = float(getattr(vid, "duration", 0) or 0)
     got = library.parse_backup_caption(caption or "", list(db.list_series()))
     if not got:
-        return "skip", "izohdan serial/qismni aniqlab bo'lmadi (🆔 DZ-s…-e…-uz yorlig'i yoki «Serial nomi — 14-qism» kerak)"
+        note = "izohdan serial/qismni aniqlab bo'lmadi (🆔 DZ-s…-e…-uz yorlig'i yoki «Serial nomi — 14-qism» kerak)"
+        if msg_id:   # admin tasdig'iga: /bkch unknown, /bkch set <msg_id> <serial> <qism>
+            db.backup_unknown_add(msg_id, vid.file_id, dur, caption, note)
+        return "skip", note
     sid, ep, lang, how = got
-    return library.index_backup_message(sid, ep, lang, msg_id, vid.file_id, float(getattr(vid, "duration", 0) or 0), how)
+    st, note = library.index_backup_message(sid, ep, lang, msg_id, vid.file_id, dur, how)
+    if st == "conflict" and msg_id:
+        db.backup_unknown_add(msg_id, vid.file_id, dur, caption, note)
+    return st, note
+
+
+def _fmt_ts(ts: int) -> str:
+    import datetime
+    return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "hali yo'q"
+
+
+async def _chan_check(bot, raw: str, label: str) -> str:
+    cid = runner.parse_chat_id(raw)
+    if cid is None:
+        return f"{label}: kiritilmagan"
+    try:
+        chat = await bot.get_chat(cid)
+        me = await bot.get_me()
+        mem = await bot.get_chat_member(cid, me.id)
+        st = getattr(mem, "status", "?")
+        good = st in ("administrator", "creator")
+        return f"{label}: {'✅' if good else '⚠️'} {chat.title or cid} — bot holati: {st}" + ("" if good else " (admin qiling)")
+    except Exception as e:  # noqa: BLE001
+        return f"{label}: ❌ {type(e).__name__}: {str(e)[:100]}"
+
+
+@router.message(Command("bkch"))
+async def bkch_cmd(m: Message, command: CommandObject):
+    """Zaxira kanal boshqaruvi: holat/tekshirish, yoqish-o'chirish, kanal ID, qayta urinish, raqami noaniq videolar."""
+    parts = (command.args or "").split()
+    sub = parts[0].lower() if parts else ""
+    if sub in ("on", "off"):
+        db.set_setting("backup_enabled", "1" if sub == "on" else "0")
+        return await m.answer(f"Zaxira tizimi: {'yoqildi ✅' if sub == 'on' else 'o`chirildi ⛔'}")
+    if sub in ("main", "backup") and len(parts) == 2:
+        if runner.parse_chat_id(parts[1]) is None:
+            return await m.answer("❌ Kanal ID noto'g'ri (masalan -1001234567890 yoki @kanal)")
+        db.set_setting("gate_channel" if sub == "main" else "backup_channel_id", parts[1])
+        return await m.answer(f"✅ {'Asosiy' if sub == 'main' else 'Zaxira'} kanal saqlandi. Tekshirish: /bkch")
+    if sub == "retry":
+        r = await library.retry_backups(m.bot)
+        return await m.answer(f"Qayta urinish: ✅ {r['ok']} · ❌ {r['fail']} · fayli yo'q {r['skip']}")
+    if sub == "unknown":
+        rows = db.backup_unknown_list()
+        if not rows:
+            return await m.answer("Raqami noaniq video yo'q ✅")
+        lines = [f"msg {r['msg_id']} · {r['duration']:.0f}s · {r['caption'][:40] or '(izohsiz)'} — {r['note'][:50]}" for r in rows[:25]]
+        return await m.answer("\n".join(lines) + "\n\nTuzatish: /bkch set <msg_id> <serial_id> <qism>")
+    if sub == "set" and len(parts) == 4 and all(p.isdigit() for p in parts[1:]):
+        r = db.backup_unknown_get(int(parts[1]))
+        if not r:
+            return await m.answer("❌ Bunday msg_id ro'yxatda yo'q (/bkch unknown)")
+        st, note = library.index_backup_message(int(parts[2]), int(parts[3]), "uz", r["msg_id"], r["file_id"], r["duration"], "tag")
+        if st in ("ok", "same", "new"):
+            db.backup_unknown_resolve(r["msg_id"])
+        return await m.answer(f"{'✅' if st in ('ok', 'same', 'new') else '⚠️'} {st}: {note}")
+    if sub:
+        return await m.answer("Foydalanish: /bkch | on | off | main <id> | backup <id> | retry | unknown | set <msg_id> <serial> <qism>\n"
+                              "Tartiblash xaritasi: /lib, /fixlayout, /reindex")
+    st = db.backup_stats()
+    lines = ["💾 Zaxira kanal tizimi", f"Holat: {'yoqilgan ✅' if library.backup_enabled() else 'o`chiq ⛔'}",
+             await _chan_check(m.bot, cfg.get("gate_channel"), "Asosiy kanal"),
+             await _chan_check(m.bot, cfg.get("backup_channel_id"), "Zaxira kanal"),
+             f"Oxirgi muvaffaqiyatli zaxira: {_fmt_ts(st['last_ok'])}",
+             f"Qismlar: {st['episodes']} · zaxirada (file_id): {st['with_file_id']} · xabar ID bor: {st['with_msg']}",
+             f"Qayta urinish navbati: {st['queued']} · raqami noaniq: {st['unknown']}"]
+    await m.answer("\n".join(lines))
 
 
 @router.channel_post(F.video | F.document)
@@ -1018,6 +1088,171 @@ async def fixlayout_cmd(m: Message):
     import library as lib
     r = await asyncio.to_thread(lib.normalize_layout)
     await m.answer(f"📁 Ko'chirildi {r['moved']}, joyida {r['ok']}, fayl yo'q {r['missing']}, nom band {r['clash']}")
+
+
+@router.message(Command("sponsors"))
+async def sponsors_cmd(m: Message):
+    """Sponsor videolar ro'yxati."""
+    import sponsor
+    rows = sponsor.list_sponsors()
+    if not rows:
+        return await m.answer("Sponsor video yo'q. /sponsor bilan qo'shing.")
+    missing = " · FAYL YO'Q"
+    lines = [f"{'✅' if r['enabled'] and r['exists'] else '⚠️'} {r['id']} · {r['position']} · {r['mb']:.1f} MB"
+             + ("" if r["exists"] else missing) for r in rows]
+    await m.answer("\n".join(lines) + "\n\nO'chirish: /sponsordel <id>  (almashtirish: avval o'chiring, so'ng /sponsor)")
+
+
+_IMP_PENDING: dict = {}   # token -> {"t": vaqt, "uid", "url", "mode", "arg", "sid"}
+
+
+def _imp_args(raw: str):
+    """'/import <url> [auto|from N|only 1,3-5|redo 14] [sid=<id>]' -> (url, mode, arg, sid)"""
+    parts = (raw or "").split()
+    if not parts:
+        raise ValueError("havola ko'rsatilmagan")
+    url, mode, arg, sid = parts[0], "auto", "", 0
+    rest = []
+    for x in parts[1:]:
+        if x.lower().startswith("sid="):
+            if not x[4:].isdigit():
+                raise ValueError("sid=<raqam> bo'lishi kerak")
+            sid = int(x[4:])
+        else:
+            rest.append(x)
+    if rest:
+        mode = rest[0].lower()
+        arg = " ".join(rest[1:])
+        if mode not in ("auto", "from", "only", "redo"):
+            raise ValueError("rejim: auto | from N | only 1,3-5 | redo 14")
+        if mode == "from" and not arg.strip().isdigit():
+            raise ValueError("from N: N raqam bo'lishi kerak")
+        if mode in ("only", "redo") and not arg.strip():
+            raise ValueError(f"{mode}: qism raqamlarini yozing")
+    return url, mode, arg.strip(), sid
+
+
+async def import_start(m: Message, raw: str):
+    """Havolani tahlil qiladi, REJA ko'rsatadi va huquq tasdig'ini so'raydi (hech narsa o'zi yuklanmaydi)."""
+    import secrets
+    import time as _t
+    import importer
+    import sources
+    try:
+        url, mode, arg, sid = _imp_args(raw)
+        adapter, info = await importer.resolve(url)
+        importer.adjust(info, mode, arg)
+    except (ValueError, sources.SourceError) as e:
+        return await m.answer(f"❌ {e}")
+    except Exception as e:  # noqa: BLE001
+        logging.exception("import resolve")
+        return await m.answer(f"❌ Sahifani o'qib bo'lmadi: {type(e).__name__}: {str(e)[:150]}")
+    link = db.source_series_get(info.source_id)
+    target = sid or (link["series_id"] if link else 0)
+    if not target:
+        f = importer.find_series_by_title(info.title)
+        target = f["id"] if f else 0
+    usable = importer.usable_episodes(target) if target else set()
+    try:
+        plan = importer.make_plan([e.number for e in info.episodes], usable, mode, arg)
+    except ValueError as e:
+        return await m.answer(f"❌ {e}")
+    withvid = sum(1 for e in info.episodes if e.video_url)
+    lines = [f"📺 <b>{html.escape(info.title or info.source_id)}</b>  ({info.adapter})",
+             f"Manbada qismlar: {len(info.episodes)} · ochiq video havolasi ko'ringan: {withvid}",
+             f"Serial: {'№' + str(target) if target else 'yangi yaratiladi'}",
+             f"Mavjud (tegilmaydi): {len(plan.skipped_existing)}" + (f" — oxirgisi {max(usable)}" if usable else ""),
+             f"Qayta ishlanadi: {len(plan.numbers)}" + (f" — {plan.numbers[0]}…{plan.numbers[-1]}" if plan.numbers else "")]
+    if plan.missing_in_source:
+        lines.append(f"Manbada yo'q: {plan.missing_in_source[:15]}")
+    lines += [f"ℹ️ {html.escape(n)}" for n in info.notes[:4]]
+    if not plan.numbers:
+        return await m.answer("\n".join(lines) + "\n\nQayta ishlanadigan qism yo'q.", parse_mode="HTML")
+    for k in [k for k, v in _IMP_PENDING.items() if _t.time() - v["t"] > 1800]:
+        _IMP_PENDING.pop(k, None)
+    tok = secrets.token_hex(4)
+    _IMP_PENDING[tok] = {"t": _t.time(), "uid": m.from_user.id, "url": url, "mode": mode, "arg": arg, "sid": sid}
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Huquqim bor — boshlash", callback_data=f"imp:go:{tok}"),
+        InlineKeyboardButton(text="✖️ Bekor", callback_data=f"imp:no:{tok}")]])
+    await m.answer("\n".join(lines) + "\n\n⚠️ Faqat o'zingiz huquqqa ega (yoki ruxsat berilgan) kontentni yuklang. "
+                   "Himoyalangan (login/to'lov/DRM) videolar aylanib o'tilmaydi.", parse_mode="HTML", reply_markup=kb)
+
+
+@router.message(Command("import"))
+async def import_cmd(m: Message, command: CommandObject):
+    if not (command.args or "").strip():
+        import sources
+        return await m.answer("Foydalanish:\n/import <havola> — mavjud bo'lmagan qismlardan davom etadi\n"
+                              "/import <havola> from 14 — 14-qismdan boshlab\n/import <havola> only 3,5-7\n"
+                              "/import <havola> redo 14 — mavjud qismni qayta dublyaj\n/import <havola> sid=<serial id>\n"
+                              "/importstatus — holat\nQo'llanadi: onshort.net sahifasi, to'g'ridan-to'g'ri .mp4 havola")
+    await import_start(m, command.args)
+
+
+@router.message(Command("importstatus"))
+async def importstatus_cmd(m: Message):
+    import importer
+    await m.answer(importer.status_text())
+
+
+_IMP_RUNNING: set = set()
+
+
+@router.callback_query(F.data.startswith("imp:"))
+async def import_cb(c: CallbackQuery):
+    import asyncio
+    import importer
+    import sources
+    _, act, tok = c.data.split(":", 2)
+    job = _IMP_PENDING.pop(tok, None)
+    if not job or job["uid"] != c.from_user.id:
+        return await c.answer("Muddati o'tgan. /import ni qayta yuboring.", show_alert=True)
+    if act == "no":
+        await c.answer("Bekor qilindi")
+        return await c.message.edit_reply_markup(reply_markup=None)
+    if job["url"] in _IMP_RUNNING:
+        return await c.answer("Bu havola allaqachon ishlayapti.", show_alert=True)
+    await c.answer("Boshlandi")
+    await c.message.edit_reply_markup(reply_markup=None)
+    _IMP_RUNNING.add(job["url"])
+    chat, uid, bot = c.message.chat.id, c.from_user.id, c.bot
+
+    async def go():
+        try:
+            adapter, info = await importer.resolve(job["url"])
+            importer.adjust(info, job["mode"], job["arg"])
+            sid, new, warns = await importer.ensure_series(info, job["sid"])
+            usable = importer.usable_episodes(sid)
+            plan = importer.make_plan([e.number for e in info.episodes], usable, job["mode"], job["arg"])
+            await bot.send_message(chat, f"▶️ Serial №{sid}{' (yangi)' if new else ''}: {len(plan.numbers)} ta qism ketma-ket ishlanadi."
+                                   + ("".join(f"\n⚠️ {w}" for w in warns)))
+            res = await importer.run_import(bot, chat, uid, info, adapter, sid, plan.numbers, redo=job["mode"] == "redo")
+            await bot.send_message(chat, f"🏁 Import tugadi: ✅ {res.get('done', 0)} · ♻️ {res.get('cached', 0)} · "
+                                   f"❌ {res.get('failed', 0)} · ⚠️ manbasiz {res.get('no_source', 0)}\nBatafsil: /importstatus")
+        except (ValueError, sources.SourceError) as e:
+            await bot.send_message(chat, f"❌ {e}")
+        except Exception as e:  # noqa: BLE001
+            logging.exception("import")
+            await bot.send_message(chat, f"❌ Import xatosi: {type(e).__name__}: {str(e)[:150]}")
+        finally:
+            _IMP_RUNNING.discard(job["url"])
+
+    t = asyncio.create_task(go())
+    _IMP_TASKS.add(t)
+    t.add_done_callback(_IMP_TASKS.discard)
+
+
+_IMP_TASKS: set = set()
+
+
+@router.message(Command("sponsordel"))
+async def sponsordel_cmd(m: Message, command: CommandObject):
+    import sponsor
+    sid = (command.args or "").strip()
+    if not sid:
+        return await m.answer("Foydalanish: /sponsordel <id>  (/sponsors ro'yxatidan)")
+    await m.answer("✅ O'chirildi." if sponsor.delete(sid) else "❌ Bunday sponsor yo'q.")
 
 
 @router.message(Command("disk"))

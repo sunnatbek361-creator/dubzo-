@@ -116,11 +116,25 @@ let ui=(tg.initDataUnsafe?.user?.language_code==="ru")?"ru":"uz";try{ui=localSto
 let aud=ui,cfg={},me={},cur=null,curEp=0,selCat="",curPlayKey="";
 const $=id=>document.getElementById(id),t=k=>D[ui][k];
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-async function api(p,body,method){
- const r=await fetch("/api/"+p,{method:method||(body?"POST":"GET"),
-  headers:{"X-Init-Data":tg.initData,"Content-Type":"application/json"},
-  body:body?JSON.stringify(body):undefined});
- if(!r.ok)throw new Error(r.status);return r.json()
+const _inf=new Map();
+/* Cheksiz loading bo'lmasin: so'rov vaqt chegarasi bor; bir xil POST/DELETE so'rov tugamaguncha qayta yuborilmaydi (tez-tez bosish) */
+function api(p,body,method){
+ const m=method||(body?"POST":"GET"),k=m+" "+p+" "+(body?JSON.stringify(body):"");
+ if(m!=="GET"&&_inf.has(k))return _inf.get(k);
+ const ac=typeof AbortController!=="undefined"?new AbortController():null;
+ const tm=ac?setTimeout(()=>ac.abort(),p.indexOf("admin/")===0?90000:30000):0;
+ const pr=(async()=>{
+  try{
+   await Promise.resolve();   /* _inf.set dan keyin finally ishlashi uchun */
+   const r=await fetch("/api/"+p,{method:m,signal:ac?ac.signal:undefined,
+    headers:{"X-Init-Data":tg.initData,"Content-Type":"application/json"},
+    body:body?JSON.stringify(body):undefined});
+   if(!r.ok)throw new Error(r.status);return await r.json()
+  }catch(e){if(e&&e.name==="AbortError")throw new Error("timeout");throw e}
+  finally{clearTimeout(tm);_inf.delete(k)}
+ })();
+ if(m!=="GET")_inf.set(k,pr);
+ return pr
 }
 function labels(){$("n1").textContent="🎬 "+t("home");$("n2").textContent="⭐ "+t("prem");
  $("bclose").textContent=t("close");$("bnext").textContent=t("next");$("ui").value=ui}

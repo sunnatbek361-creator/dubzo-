@@ -489,6 +489,12 @@ async def paid(m: Message):
 async def link(m: Message):
     lang = L(m.from_user.id)
     low = m.text.lower()
+    if cfg.is_admin(m.from_user.id):  # admin qo'llab-quvvatlanadigan manba havolasini tashlasa — import rejasi
+        import sources
+        u = URL_RE.search(m.text).group(0)
+        if sources.supported(u):
+            from admin import import_start
+            return await import_start(m, u)
     for key, name in BLOCKED.items():
         if key in low:
             return await m.answer(t(lang, "link_blocked", site=name))
@@ -514,6 +520,20 @@ async def _fix_library_startup():
             logging.info("zaxiradan tiklash: %s", r)
     except Exception:
         logging.exception("zaxiradan tiklash xatosi")
+    try:   # zaxira kanalga yuborilmay qolgan qismlarni qayta urinish
+        r = await library.retry_backups(runner.bot)
+        if any(r.values()):
+            logging.info("zaxira qayta urinish: %s", r)
+    except Exception:
+        logging.exception("zaxira qayta urinish xatosi")
+    # Tugamagan manba importlarini (Railway qayta ishga tushgandan keyin) faqat shu qismlar bo'yicha davom ettirish
+    try:
+        import importer
+        r = await importer.resume(runner.bot)
+        if r:
+            logging.info("import tiklandi: %s", r)
+    except Exception:
+        logging.exception("import tiklash xatosi")
 
 
 @dp.message(Command("fixvideos"), IsAdmin())
