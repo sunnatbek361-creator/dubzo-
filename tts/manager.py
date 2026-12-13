@@ -124,7 +124,8 @@ class TTSManager:
     def _stable(key: str) -> int:
         return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:12], 16)
 
-    def _candidates(self, info: SpeakerInfo, language: str, est: int, used: dict, key: str = "") -> list[VoiceRef]:
+    def _candidates(self, info: SpeakerInfo, language: str, est: int, used: dict, key: str = "",
+                    avoid: frozenset = frozenset()) -> list[VoiceRef]:
         min_conf = self.env.float("tts_gender_min_conf", 0.6)
         g = info.gender if info.gender in ("male", "female") else None
         neutral_first = self.env.flag("tts_low_conf_neutral", False)
@@ -148,7 +149,12 @@ class TTSManager:
                 for _, v in pool:
                     if v.voice_id not in vids:
                         vids.append(v.voice_id)
-                vid = vids[used.get((fam, pref), 0) % len(vids)]
+                start = used.get((fam, pref), 0)
+                vid = vids[start % len(vids)]
+                for k in range(len(vids)):        # 1 odam = 1 ovoz: boshqa personajga band ovozni tanlamaymiz
+                    if vids[(start + k) % len(vids)] not in avoid:
+                        vid = vids[(start + k) % len(vids)]
+                        break
                 owners = [(p, v) for p, v in pool if v.voice_id == vid]
                 # Akkaunt qat'iy (hash) biriktiriladi: limit/xatoga qarab boshqa akkauntga O'TILMAYDI
                 p, v = owners[self._stable(f"{fam}|{key}|{vid}") % len(owners)]
@@ -161,9 +167,15 @@ class TTSManager:
     def plan(self, scope: str, speakers: dict[str, SpeakerInfo], language: str, est: dict[str, int]) -> dict[str, list[VoiceRef]]:
         used: dict[tuple[str, str], int] = {}
         plans: dict[str, list[VoiceRef]] = {}
+        taken: dict[str, str] = {}            # voice_id -> speaker (shu serial ichida band ovozlar)
+        if scope:
+            for ob in self.bindings.list(scope):
+                if ob.speaker not in speakers:
+                    taken[ob.voice_ref.split(":", 1)[-1]] = ob.speaker
         for sp in sorted(speakers, key=lambda s: -speakers[s].seconds):
             info = speakers[sp]
-            cands = self._candidates(info, language, est.get(sp, 0), used, f"{scope}|{sp}")
+            avoid = frozenset(v for v, o in taken.items() if o != sp)
+            cands = self._candidates(info, language, est.get(sp, 0), used, f"{scope}|{sp}", avoid)
             b = self.bindings.get(scope, sp) if scope else None
             bound = self.find_voice(b.voice_ref, language) if b else None
             if b is not None and bound is None and b.source == "auto":
@@ -171,6 +183,7 @@ class TTSManager:
             if bound and not self.provider_state(self.providers[bound.provider], language, est.get(sp, 0)):
                 cands = [bound] + [c for c in cands if c.provider != bound.provider]
             if cands:
+                taken[cands[0].voice_id] = sp
                 fam = self.providers[cands[0].provider].family
                 used[(fam, cands[0].gender)] = used.get((fam, cands[0].gender), 0) + 1
                 if scope and b is None:

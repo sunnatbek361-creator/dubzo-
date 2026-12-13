@@ -236,7 +236,7 @@ def dub_system_prompt(target: str) -> str:
         "Every translation must sound like a real person speaking, never like a machine translation. "
         "Keep each line short enough to be spoken naturally within its 'sec' duration WITHOUT rushing: "
         "never exceed 'max_chars' characters (shorten by dropping fillers and rephrasing, keep the meaning and the emotion). "
-        "If 'prev' is given it is the already translated end of the previous part: continue in the same style and register. "
+        "If 'prev' / 'next' are given they are the ORIGINAL (untranslated) lines just before / after this part, for context only: do NOT translate them, but keep the same style, register, names and story continuity. "
         "If 'brief' is given (synopsis, characters, 'sen'/'siz' register per pair, glossary, recognition fixes) follow it STRICTLY: "
         "same name spelling, same register, same glossary terms in every line. "
         "Write natural spoken Uzbek in Latin script (not literary/bookish), write every number in words, no digits, no brackets. "
@@ -1296,11 +1296,17 @@ def dub(
         raise RuntimeError("Nutq topilmadi")
 
     hints: list[tuple[str | None, float | None, bool, float]] = []
+    timbres: list[float | None] = []
     speech_durs: list[float] = []
     max_slots: list[float] = []
     budgets: list[float] = []
     for i, (s, e, _) in enumerate(segments):
         hints.append(analyze_speaker(pcm, s, e))
+        try:
+            from voice_gender import formant_dispersion
+            timbres.append(formant_dispersion(pcm, s, e))
+        except Exception:  # noqa: BLE001
+            timbres.append(None)
         speech_durs.append(max(e - s, 0.35))
         nxt = segments[i + 1][0] if i + 1 < len(segments) else max(e + 1.5, total_s)
         max_slots.append(max(nxt - s - 0.03, 0.30))
@@ -1325,7 +1331,7 @@ def dub(
     try:
         import tts_bridge
         mp3s = tts_bridge.synthesize(texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
-                                     target=target, wd=wd, scope=voice_scope)
+                                     target=target, wd=wd, scope=voice_scope, timbres=timbres)
     except Exception:
         logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
         mp3s = None

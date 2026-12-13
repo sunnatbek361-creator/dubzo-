@@ -669,7 +669,11 @@ async def worker(bot: Bot, n: int = 0):
             except Exception:
                 logging.exception("error notify failed")
         finally:
-            jobs.tracker.finish(tkey, ok, err)
+            stages = jobs.tracker.finish(tkey, ok, err)
+            try:    # DBdagi job holati: done / qayta urinish / failed + bosqich vaqtlari (/perf)
+                await queue.finish(job, ok, err, stages)
+            except Exception:
+                logging.exception("job holatini saqlab bo'lmadi")
             shutil.rmtree(tmp, ignore_errors=True)
             queue.task_done()
 
@@ -697,6 +701,12 @@ async def main():
             logging.exception("menu button")
     else:
         await tunnel.ensure_running(bot, port)
+    try:   # Railway qayta ishga tushganda yarim qolgan joblarni tiklash
+        r = await runner.queue.restore()
+        if r["restored"] or r["failed"]:
+            logging.info("dublyaj navbati tiklandi: %s", r)
+    except Exception:
+        logging.exception("navbatni tiklash xatosi")
     n_workers = jobs.worker_count(cfg.get("dub_workers"))
     for i in range(n_workers):
         asyncio.create_task(worker(bot, i))

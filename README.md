@@ -80,3 +80,19 @@ Bot ichidagi bitta jarayon: bot + API + mini app (PORT).
 - Test hisoboti: `TEST_REPORT_V6_2.md`. Statik jadval: `MINIAPP_BUTTONS.md`. O'zgarishlar: `CHANGES_V5.md`.
 - DB migratsiyalari avtomatik va xavfsiz (CREATE IF NOT EXISTS / ALTER, eski ma'lumot saqlanadi).
 - `.env` va kalitlar zipga/GitHub'ga kirmaydi; `.env.example` dan nusxa oling.
+
+
+## v6.4 (qisqa)
+- Doimiy dublyaj navbati (`dub_jobs`): `/jobs`, `/jobpause`, `/jobresume`, `/jobcancel`, `/jobhold`, `/jobunhold`, `/jobretry`, `/jobprio`, `/perf`. Restartdan so'ng tiklanadi. Sozlamalar: `dub_workers`, `dub_retries`, `queue_paused`.
+- Parallel tarjima (`gemini_parallel`, default 3), kontekst: epizod "brief"i + atrofdagi asl qatorlar.
+- 1 personaj = 1 ovoz (boshqa personajning ovozi olinmaydi, DB bog'lama saqlanadi, admin tanlovi ustun).
+- Jins: F0 + formant (tembr) belgisi; bola/noaniq ovoz → neytral ovoz.
+- `/health` (Railway healthcheck, `railway.json`). Hisobotlar: TEST_REPORT_V6_4.md, PERFORMANCE_REPORT_V6_4.md, UNRESOLVED_V6_4.md, MIGRATIONS_V6_4.md.
+- API kalitlari: har xizmat uchun 10 tagacha akkaunt (`tts/keystore.py MAX_ACC=10`).
+
+
+## v6.5 — ONShort media havolalari
+`sources/medialinks.py` (tasniflash/tekshirish), `sources/render.py` (ixtiyoriy Playwright), `netsafe.probe`.
+Rasm hech qachon video bo'lmaydi; faqat ochiq, tokensiz, haqiqiy video fayl (imzo + Content-Type + ffprobe) yuklanadi.
+Statuslar: scanning → video_found → downloading → downloaded → uploaded(=`done`); image_found; waiting_source; failed.
+Hisobot: TEST_REPORT_V6_5.md.

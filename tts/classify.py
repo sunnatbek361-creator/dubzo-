@@ -9,7 +9,8 @@ from __future__ import annotations
 from .models import SpeakerInfo
 
 
-def build_speaker_infos(speakers: list[str], genders: list[str], hints: list, durations: list[float]) -> dict[str, SpeakerInfo]:
+def build_speaker_infos(speakers: list[str], genders: list[str], hints: list, durations: list[float],
+                        timbres: list | None = None) -> dict[str, SpeakerInfo]:
     """speakers/genders/hints/durations — satrlar bo'yicha parallel ro'yxatlar.
     hints[i] = (gender|None, f0_hz|None, confident:bool, rms)  (voice_gender.analyze_speaker natijasi)."""
     from voice_gender import _acoustic, adaptive_threshold      # loyihadagi mavjud F0 mantig'i
@@ -30,7 +31,40 @@ def build_speaker_infos(speakers: list[str], genders: list[str], hints: list, du
                     agree += strength
         # akustik dalil yo'q (faqat matn/LLM) -> past ishonch; kam dalil -> kamaytirilgan ishonch
         conf = 0.25 if total == 0 else (agree / total) * min(1.0, total / 6.0)
+        g, conf = refine_by_timbre(g, conf, [hints[i][1] for i in idxs], [timbres[i] for i in idxs] if timbres else [])
         out[sp] = SpeakerInfo(gender=g if g in ("male", "female") else "neutral",
                               confidence=round(conf, 3),
                               seconds=sum(durations[i] for i in idxs))
     return out
+
+
+def refine_by_timbre(g: str, conf: float, f0s: list, dfs: list) -> tuple[str, float]:
+    """Spektral tembr (formant masofasi) bilan F0 qarorini tuzatish. Qoidalar (konservativ):
+    - tembr bola ovozini ko'rsatsa -> neytral ovoz (bolani erkak/ayol deb belgilamaymiz);
+    - F0 noaniq zonada (150-215 Hz yoki >=250 Hz) tembr F0 bilan QARAMA-QARSHI bo'lsa -> neytral, past ishonch;
+    - tembr F0 bilan mos bo'lsa -> ishonch biroz oshadi (baland erkak ovozi to'g'ri qoladi)."""
+    from voice_gender import timbre_label
+    labs = [timbre_label(d) for d in dfs if d]
+    labs = [x for x in labs if x]
+    hz = sorted(h for h in f0s if h)
+    if g not in ("male", "female") or not any(dfs):
+        return g, conf
+    # Juda baland F0 (>=270 Hz) da LPC formantlari uyg'unlikka (garmonikaga) ilashadi — tembr ishonchsiz; tembr erkak
+    # demasa bu bola/juda baland ovoz: neytral ovoz tanlanadi.
+    if hz and hz[len(hz) // 2] >= 270.0 and "male" not in labs:
+        return "neutral", min(conf, 0.35)
+    if not labs:
+        return g, conf
+    top = max(set(labs), key=labs.count)
+    share = labs.count(top) / len(labs)
+    if len(labs) < 2 or share < 0.6:
+        return g, conf
+    med = hz[len(hz) // 2] if hz else 0.0
+    ambiguous = 150.0 <= med <= 215.0 or med >= 250.0
+    if top == "child":
+        return "neutral", min(conf, 0.35)
+    if top == g:
+        return g, round(min(1.0, conf + 0.15), 3)
+    if ambiguous:
+        return "neutral", min(conf, 0.35)
+    return g, round(conf * 0.8, 3)

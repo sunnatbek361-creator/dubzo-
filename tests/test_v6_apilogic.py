@@ -74,6 +74,15 @@ for bad in ({"series": sid, "mode": "zzz"}, {"series": "x", "mode": "all"}, {"se
 print("OK")
 ''')
 
+    def test_clog_endpoint_rate_limited(self):
+        self._run(r'''
+assert run(api.clog({"k": "sp_error", "d": "code=4 x\\nINJECT"}, init(7)))["ok"] is True
+assert run(astatus(api.clog({"k": "x"}, init(7, tamper=True)))) == 401
+res = [run(api.clog({"k": "x"}, init(9)))["ok"] for _ in range(25)]
+assert res.count(True) == 20 and res.count(False) == 5, res
+print("OK")
+''')
+
     def test_play_gate_server_side(self):
         self._run(r'''
 if not shutil.which("ffmpeg"): print("OK"); raise SystemExit(0)
@@ -137,6 +146,15 @@ assert "url" in b and b["url"].startswith("/media/"), b
 assert run(astatus(api.sponsor_media("garbage", Rq()))) == 404      # soxta token
 assert sponsor.delete(r["id"]) and sponsor.list_sponsors() == []
 assert "url" in play(7)                                             # sponsor o'chirilgach video kutmaydi
+print("OK")
+''')
+
+    def test_health_endpoint_has_no_secrets(self):
+        self._run(r'''
+h = run(api.health())
+assert h["ok"] is True and h["db"] == "ok", h
+assert "queue" in h and "disk_free_mb" in h and "mem_mb" in h and h["uptime_s"] >= 0, h
+assert TOK not in json.dumps(h) and "BOT_TOKEN" not in json.dumps(h)
 print("OK")
 ''')
 

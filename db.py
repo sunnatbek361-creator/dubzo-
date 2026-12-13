@@ -545,7 +545,7 @@ def source_item_by_sha(sha1: str, exclude_ssid: int = 0, exclude_ep: int = 0):
 def source_unfinished():
     """Qayta ishga tushganda tiklash uchun: tugamagan qismlar (pending/downloading/dubbing)."""
     return _x("SELECT i.*, s.adapter, s.series_id, s.url AS surl FROM source_items i JOIN source_series s ON s.id=i.source_series_id "
-              "WHERE i.status IN ('pending','downloading','dubbing') ORDER BY i.source_series_id, i.episode_number", (), "all")
+              "WHERE i.status IN ('pending','scanning','video_found','downloading','downloaded','dubbing') ORDER BY i.source_series_id, i.episode_number", (), "all")
 
 
 # ---- zaxira kanal: qayta urinish navbati, raqami aniqlanmagan videolar, qism hash/vaqti ----

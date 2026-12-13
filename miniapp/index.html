@@ -235,20 +235,35 @@ let curFin=null,playSeq=0,plan={slots:[]},marks=[],shownMarks={},adBusy=false,sr
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function overlay(on){$("sp").style.display=on?"flex":"none"}
 
+function clog(k,d){try{api("clog",{k:String(k).slice(0,40),d:String(d||"").slice(0,300)}).catch(()=>{})}catch(e){}}
+/* Sponsor video: Telegram WebView uchun — playsinline+webkit-playsinline, autoplay bloklansa muted urinish, so'ng bosib boshlash tugmasi;
+   loadedmetadata/canplay/playing/ended/error kuzatiladi; xato bo'lsa kutib qolmaydi; ended/skip faqat BIR marta (fin guard) */
 function runSponsor(spn){return new Promise(res=>{
  const box=$("sx_body"),skip=$("sx_skip"),lab=$("sx_t");box.innerHTML="";skip.style.display="none";skip.textContent="Davom etish ⏭";
- const v=document.createElement("video");v.playsInline=true;v.autoplay=true;v.disablePictureInPicture=true;
+ try{$("vid").pause()}catch(e){}                                  // asosiy video bilan bir vaqtda ijro etilmasin
+ const v=document.createElement("video");v.playsInline=true;v.autoplay=true;v.disablePictureInPicture=true;v.preload="auto";
+ v.setAttribute("playsinline","");v.setAttribute("webkit-playsinline","");v.setAttribute("x-webkit-airplay","deny");
  v.setAttribute("controlsList","nodownload noremoteplayback");v.style.cssText="width:100%;height:100%;object-fit:contain;background:#000";
- let t0=0,done=false;const fin=ok=>{if(done)return;done=true;if(curFin===fin)curFin=null;clearInterval(tick);clearTimeout(guard);try{v.pause();v.removeAttribute("src");v.load()}catch(e){}overlay(false);res(ok)};
+ let t0=0,done=false,tap=null;
+ const fin=ok=>{if(done)return;done=true;if(curFin===fin)curFin=null;clearInterval(tick);clearTimeout(guard);if(tap){try{tap.remove()}catch(e){}}
+  try{v.pause();v.removeAttribute("src");v.load()}catch(e){}overlay(false);res(ok)};
  const tick=setInterval(()=>{if(!t0)return;const el=(Date.now()-t0)/1000;
   lab.textContent=spn.duration?`Reklama · ${Math.max(0,Math.ceil(spn.duration-el))}s`:"Reklama";
   if(Sched.canSkip(el,spn.skip_after))skip.style.display=""},250);
- const guard=setTimeout(()=>{if(!t0)fin(false)},15000);
- v.onplaying=()=>{if(!t0)t0=Date.now()};v.onended=()=>fin(true);v.onerror=()=>fin(false);
+ let guard=setTimeout(()=>{if(!t0){clog("sp_timeout","no playing in 15s rs="+v.readyState+" ns="+v.networkState);fin(false)}},15000);
+ const showTap=()=>{if(tap||done)return;clearTimeout(guard);guard=setTimeout(()=>{if(!t0){clog("sp_notap","user did not tap");fin(false)}},60000);
+  tap=document.createElement("button");tap.textContent="▶️";tap.style.cssText="position:absolute;inset:0;margin:auto;width:84px;height:84px;font-size:38px;border-radius:50%;border:0;z-index:5";
+  tap.onclick=()=>{v.muted=false;v.play().then(()=>{try{tap.remove()}catch(e){}tap=null}).catch(e=>{clog("sp_tapfail",e&&e.name);fin(false)})};box.style.position="relative";box.appendChild(tap)};
+ v.onplaying=()=>{if(!t0){t0=Date.now();clearTimeout(guard);if(tap){try{tap.remove()}catch(e){}tap=null}}};
+ v.onended=()=>fin(true);
+ v.onerror=()=>{const c=v.error;clog("sp_error","code="+(c&&c.code)+" "+(c&&c.message||"")+" src="+spn.url.slice(0,40));fin(false)};
  if(spn.link)v.onclick=()=>{try{tg.openLink(spn.link)}catch(e){}};
  skip.onclick=()=>fin(true);
  if(curFin)curFin(false);curFin=fin;
- box.appendChild(v);overlay(true);v.src=spn.url;v.play().catch(()=>{});
+ box.appendChild(v);overlay(true);v.src=spn.url;
+ const p=v.play();
+ if(p&&p.catch)p.catch(()=>{                                       // autoplay (ovozli) bloklandi -> ovozsiz, u ham bo'lmasa bosish tugmasi
+  v.muted=true;const q=v.play();if(q&&q.catch)q.catch(()=>showTap())});
 })}
 
 function runStatic(slot){return new Promise(res=>{

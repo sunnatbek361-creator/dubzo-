@@ -193,20 +193,34 @@ async def process_episode(bot, chat_id: int, user_id: int, adapter: sources.Adap
     work.mkdir(parents=True, exist_ok=True)
     dest = work / f"s{sid}_e{n:03d}.mp4"
     try:
-        url = ep_ref.video_url or await adapter.find_video(ep_ref, netsafe.fetch)
+        db.source_item_set(ssid, n, status="scanning", error="")
+        try:
+            from sources.medialinks import kind_by_ext
+            direct = ep_ref.video_url if kind_by_ext(ep_ref.video_url or "") != "image" else ""     # rasm havolasi video emas
+            url = direct or await adapter.find_video(ep_ref, netsafe.fetch)
+        except sources.ImageOnly as e:                       # faqat rasm: video EMAS; cover bo'lishi mumkin
+            note = await _save_cover(sid, e.image_url)
+            db.source_item_set(ssid, n, status="image_found", error=(str(e) + (f" {note}" if note else ""))[:400])
+            return "image_found"
+        except sources.NoOpenSource as e:
+            db.source_item_set(ssid, n, status="waiting_source", error=str(e)[:400])
+            return "waiting_source"
         if not url:
             db.source_item_set(ssid, n, status="waiting_source",
                                error="Video manbasi kutilmoqda: sahifada ochiq (login/to'lovsiz) video fayl topilmadi — himoya aylanib o'tilmaydi")
             return "waiting_source"
-        db.source_item_set(ssid, n, video_url=url, status="downloading", attempts=(_attempts(ssid, n) + 1), error="")
+        db.source_item_set(ssid, n, video_url=url, status="video_found", error="")
+        db.source_item_set(ssid, n, status="downloading", attempts=(_attempts(ssid, n) + 1))
         free = shutil.disk_usage(work).free
         if free < 600 * 1024 * 1024:
             raise ValueError(f"diskda joy kam ({free // 1048576} MB). /disk, /compress")
         await netsafe.download(url, str(dest), max_mb=MAX_VIDEO_MB)
         import webvideo
+        _check_file_is_video(dest)                           # bo'sh/rasm/HTML fayl video sifatida qabul qilinmaydi
         info = await asyncio.to_thread(webvideo.probe, str(dest))
-        if not info["duration"] or info["duration"] <= 0:
-            raise ValueError("yuklangan fayl video emas yoki buzilgan")
+        if not info["duration"] or info["duration"] <= 0 or not info.get("vcodec"):
+            raise ValueError("yuklangan fayl video emas yoki buzilgan (davomiylik/video oqimi yo'q)")
+        db.source_item_set(ssid, n, status="downloaded")
         if info["duration"] > MAX_DURATION_S:
             raise ValueError("video juda uzun (3 soatdan oshdi)")
         sha = await asyncio.to_thread(_sha1, str(dest))
@@ -235,6 +249,39 @@ async def process_episode(bot, chat_id: int, user_id: int, adapter: sources.Adap
         return "failed"
 
 
+def _check_file_is_video(path: Path) -> None:
+    """Hajm > 0 va fayl imzosi video (mp4/mov/webm/mkv) bo'lishi shart."""
+    from sources.medialinks import sniff
+    if not path.exists() or path.stat().st_size <= 0:
+        raise ValueError("yuklangan fayl bo'sh (0 bayt)")
+    with open(path, "rb") as f:
+        kind = sniff(f.read(64))
+    if kind != "video":
+        raise ValueError(f"yuklangan fayl video emas ({kind}): rasm/HTML/boshqa fayl video sifatida qabul qilinmaydi")
+
+
+async def _save_cover(sid: int, image_url: str) -> str:
+    """Topilgan RASMni serial cover'i qilib saqlaydi (faqat serialda poster yo'q bo'lsa). Video o'rnini BOSMAYDI."""
+    if not image_url:
+        return ""
+    try:
+        row = db.get_series(sid)
+        if row and (row["poster"] or ""):
+            return "(serialda poster bor — cover almashtirilmadi)"
+        from sources.medialinks import sniff
+        dest = Path(cfg.get("storage_dir")) / "posters" / f"s{sid}.img"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        await netsafe.download(image_url, str(dest), max_mb=8, video=False)
+        with open(dest, "rb") as f:
+            if sniff(f.read(64)) != "image":
+                dest.unlink(missing_ok=True)
+                return "(rasm tasdiqlanmadi, cover saqlanmadi)"
+        db.update_series(sid, poster=str(dest))
+        return "(rasm cover sifatida saqlandi)"
+    except Exception as e:  # noqa: BLE001
+        return f"(cover saqlanmadi: {str(e)[:80]})"
+
+
 def _attempts(ssid: int, n: int) -> int:
     r = db._x("SELECT attempts FROM source_items WHERE source_series_id=? AND episode_number=?", (ssid, n), "one")
     return int(r["attempts"] or 0) if r else 0
@@ -251,7 +298,7 @@ async def run_import(bot, chat_id: int, user_id: int, info: sources.SourceInfo, 
     for n in numbers:                                     # avval hammasi "pending" bo'lib yoziladi (restartdan keyin tiklanadi)
         e = by_num[n]
         db.source_item_set(ssid, n, page_url=e.page_url, video_url=e.video_url, status="pending", chat_id=chat_id)
-    res = {"done": 0, "cached": 0, "failed": 0, "waiting_source": 0}
+    res = {"done": 0, "cached": 0, "failed": 0, "waiting_source": 0, "image_found": 0}
     for i, n in enumerate(numbers, 1):
         st = await process_episode(bot, chat_id, user_id, adapter, ssid, sid, by_num[n], queue=queue, job_cls=job_cls, redo=redo)
         res[st] = res.get(st, 0) + 1
@@ -264,22 +311,56 @@ async def run_import(bot, chat_id: int, user_id: int, info: sources.SourceInfo, 
 
 def _label(st: str) -> str:
     return {"done": "✅ tayyor", "cached": "♻️ bir xil video (qayta dublyaj qilinmadi)", "failed": "❌ xato (/importstatus)",
-            "waiting_source": "⏳ Video manbasi kutilmoqda (ochiq fayl topilmadi)"}.get(st, st)
+            "waiting_source": "⏳ Video manbasi kutilmoqda (ochiq fayl topilmadi)",
+            "image_found": "🖼 faqat rasm topildi (video emas) — video manbasi kutilmoqda"}.get(st, st)
+
+
+def _ranges(nums: list[int]) -> str:
+    nums = sorted(nums)
+    out, start, prev = [], None, None
+    for x in nums:
+        if start is None:
+            start = prev = x
+        elif x == prev + 1:
+            prev = x
+        else:
+            out.append(f"{start}" if start == prev else f"{start}–{prev}")
+            start = prev = x
+    if start is not None:
+        out.append(f"{start}" if start == prev else f"{start}–{prev}")
+    return ", ".join(out)
+
+
+# Ichki holat -> ko'rsatiladigan nom. Talab qilingan statuslar: scanning, image_found, video_found, downloading, downloaded,
+# uploaded (= ichki "done": dublyaj qilinib katalogga/kanalga tushgan), waiting_source, failed.
+STATUS_NAMES = {"pending": "navbatda", "scanning": "scanning (havolalar qidirilmoqda)", "image_found": "image_found (faqat rasm, video yo'q)",
+                "video_found": "video_found", "downloading": "downloading (yuklanmoqda)", "downloaded": "downloaded (yuklandi, tekshirildi)",
+                "dubbing": "dublyaj qilinmoqda", "done": "uploaded (tayyor)", "failed": "failed (xato)",
+                "waiting_source": "waiting_source (video manbasi kutilmoqda)"}
 
 
 def status_text(source_id: str = "") -> str:
+    """Batafsil: holat bo'yicha qismlar oralig'i; xato matnlari bir xil bo'lsa guruhlanadi (50 marta takrorlanmaydi)."""
     rows = db._x("SELECT * FROM source_series ORDER BY id DESC LIMIT 5", (), "all")
     out = []
     for s in rows:
         if source_id and s["source_id"] != source_id:
             continue
         items = db.source_items(s["id"])
-        counts: dict[str, int] = {}
+        by: dict[str, list[int]] = {}
         for it in items:
-            counts[it["status"]] = counts.get(it["status"], 0) + 1
-        errs = [f"  {it['episode_number']}: {it['error'][:90]}" for it in items if it["status"] in ("failed", "waiting_source") and it["error"]][:6]
-        out.append(f"№{s['series_id']} {s['source_id']}\n" + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
-                   + ("\n" + "\n".join(errs) if errs else ""))
+            by.setdefault(it["status"], []).append(it["episode_number"])
+        lines = [f"№{s['series_id']} {s['source_id']} — aniqlangan qismlar: {len(items)}"]
+        for st in ("done", "dubbing", "downloaded", "downloading", "video_found", "scanning", "pending", "image_found", "failed", "waiting_source"):
+            if st in by:
+                lines.append(f"• {STATUS_NAMES[st]}: {len(by[st])} ta ({_ranges(by[st])})")
+        groups: dict[str, list[int]] = {}
+        for it in items:
+            if it["status"] in ("failed", "waiting_source", "image_found") and it["error"]:
+                groups.setdefault(it["error"], []).append(it["episode_number"])
+        for err, nums in list(groups.items())[:5]:
+            lines.append(f"  ↳ {_ranges(nums)}: {err[:260]}")
+        out.append("\n".join(lines))
     return "\n\n".join(out) or "Import tarixi yo'q."
 
 

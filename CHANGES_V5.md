@@ -93,3 +93,7 @@
 - Mini App: Premium va Admin sahifalarida 🏠 tugmasi.
 - Testlar: test_v6_apilogic.py (auth/Premium/play/sponsor zanjiri), test_v6_migration.py, buyruq himoyasi (statik).
 - `TEST_REPORT_V6_2.md` — PASS/FAIL/BLOCKED jadvali.
+
+
+## v6.3 + v6.4
+See CHANGED_FILES_V6_4.md, TEST_REPORT_V6_4.md, UNRESOLVED_V6_4.md.

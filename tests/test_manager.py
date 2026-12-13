@@ -466,3 +466,33 @@ class AccountSettingsTests(unittest.TestCase):
         names = set(m.providers)
         self.assertTrue({f"gapi_{i}" for i in range(1, 6)} | {f"voicelab_{i}" for i in range(1, 6)} <= names)
         self.assertNotIn("gapi", names)
+
+
+class OneVoicePerCharacterTests(unittest.TestCase):
+    GAPI = [("zebo", "female"), ("doston", "male"), ("malika", "female"), ("jahongir", "male")]
+
+    def mgr(self, bindings):
+        accs = [FakeProvider(f"gapi_{i}", "gapi", voices=[VoiceRef(f"gapi_{i}", v, g) for v, g in self.GAPI]) for i in (1, 2)]
+        return mk(accs, bindings=bindings)
+
+    def test_new_speaker_never_takes_voice_bound_to_another_speaker(self):
+        from tts.voices import Binding
+        b = MemoryBindings()
+        b.set(Binding("s", "A", "gapi_1:jahongir", "male", 0.9, "auto"))     # A avvalgi qismda 2-erkak ovozni olgan
+        m = self.mgr(b)
+        for _ in range(3):                                                   # qayta rejalash ham o'zgarmasin
+            plans = m.plan("s", {"A": SpeakerInfo("male", 0.9, 9), "B": SpeakerInfo("male", 0.9, 5)}, "uz", {"A": 5, "B": 5})
+        self.assertEqual(plans["A"][0].voice_id, "jahongir")
+        self.assertEqual(plans["B"][0].voice_id, "doston")
+        # B alohida qismda (A yo'q) ham A ning ovozini olmaydi
+        m2 = self.mgr(b)
+        p2 = m2.plan("s", {"B": SpeakerInfo("male", 0.9, 5)}, "uz", {"B": 5})
+        self.assertNotEqual(p2["B"][0].voice_id, "jahongir")
+
+    def test_same_speaker_keeps_voice_across_episodes(self):
+        b = MemoryBindings()
+        m = self.mgr(b)
+        first = m.plan("s", {"A": SpeakerInfo("female", 0.9, 9), "B": SpeakerInfo("male", 0.9, 5)}, "uz", {"A": 5, "B": 5})
+        again = self.mgr(b).plan("s", {"B": SpeakerInfo("male", 0.9, 5), "A": SpeakerInfo("female", 0.9, 9)}, "uz", {"A": 5, "B": 5})
+        for sp in "AB":
+            self.assertEqual(first[sp][0].ref, again[sp][0].ref)

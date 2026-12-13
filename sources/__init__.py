@@ -18,6 +18,18 @@ class SourceError(Exception):
     """Foydalanuvchiga ko'rsatiladigan aniq sabab."""
 
 
+class NoOpenSource(SourceError):
+    """Qism bor, lekin sahifa ochiq (login/token/DRM'siz) video fayl bermaydi — «Video manbasi kutilmoqda»."""
+
+
+class ImageOnly(NoOpenSource):
+    """Sahifada faqat RASM topildi (video emas). Rasm cover bo'lishi mumkin, lekin video o'rnida ishlatilmaydi."""
+
+    def __init__(self, msg: str, image_url: str = ""):
+        super().__init__(msg)
+        self.image_url = image_url
+
+
 @dataclass
 class EpisodeRef:
     number: int

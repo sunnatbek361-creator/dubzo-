@@ -54,6 +54,21 @@ PAGE = b"""<html><head><title>I Rule the Wasteland | ONShort</title>
 <a href="https://onshort.net/about/">About</a></body></html>"""
 
 
+MP4_HEAD = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 40
+
+
+def ok_probe(table):
+    """table: url -> (content_type, size, head). Tarmoqsiz probe."""
+    async def probe(url):
+        ct, size, head = table.get(url, ("text/html", 10, b"<html>"))
+        return url, 200, ct, size, head
+    return probe
+
+
+async def _norender(url):
+    return None, []
+
+
 def _fetch_map(pages):
     async def fetch(url, **kw):
         if url not in pages:
@@ -77,13 +92,18 @@ class AdapterTests(unittest.TestCase):
 
     def test_onshort_no_open_video(self):
         a = sources.find_adapter("https://onshort.net/x/")
+        a._cache.clear()
         ep = sources.EpisodeRef(number=1, page_url="https://onshort.net/x/episode-1/")
         page = b"<html><body><iframe src='https://player.example/embed'></iframe></body></html>"
-        got = asyncio.run(a.find_video(ep, _fetch_map({ep.page_url: (ep.page_url, page)})))
-        self.assertEqual(got, "")                                             # iframe/DRM pleyer — video olinmaydi
+        with self.assertRaises(sources.NoOpenSource) as cm:                   # iframe/DRM pleyer — video olinmaydi
+            asyncio.run(a.find_video(ep, _fetch_map({ep.page_url: (ep.page_url, page)})))
+        self.assertIn("Video manbasi kutilmoqda", str(cm.exception))
 
     def test_onshort_open_video_found(self):
         a = sources.find_adapter("https://onshort.net/x/")
+        a._cache.clear()
+        a.render = _norender
+        a.probe = ok_probe({"https://onshort.net/media/e1.mp4": ("video/mp4", 5000, MP4_HEAD)})
         ep = sources.EpisodeRef(number=1, page_url="https://onshort.net/x/episode-1/")
         page = b"<html><body><video><source src='/media/e1.mp4'></video></body></html>"
         got = asyncio.run(a.find_video(ep, _fetch_map({ep.page_url: (ep.page_url, page)})))
@@ -223,7 +243,7 @@ async def fake_download(url, dest, **kw):
     downloads.append(url)
     if url.endswith("5.mp4"): raise netsafe.UnsafeURL("xavfli")     # 5-qism yiqiladi, qolganlari davom etadi
     # 3 va 6 bir xil baytli video (sha1 cache tekshiruvi)
-    open(dest, "wb").write(b"same" if url.endswith(("3.mp4", "6.mp4")) else b"y" + url.encode())
+    open(dest, "wb").write(b"\x00\x00\x00\x18ftypmp42" + (b"same" if url.endswith(("3.mp4", "6.mp4")) else b"y" + url.encode()))
 netsafe.download = fake_download
 webvideo.probe = lambda p: {"duration": 10.0, "vcodec": "h264", "pix_fmt": "yuv420p", "acodec": "aac"}
 
@@ -241,7 +261,7 @@ plan = importer.make_plan([e.number for e in info.episodes], importer.usable_epi
 assert plan.numbers == [3, 4, 5, 6] and plan.skipped_existing == [1, 2], plan
 res = asyncio.run(importer.run_import(Bot(), 1, 1, info, adapter, sid, plan.numbers, queue=q, job_cls=lambda *a, **k: types.SimpleNamespace(
     chat_id=a[0], user_id=a[1], lang=a[2], file_id=a[3], target=a[4], mode=a[5], series_id=a[6], ep=a[7], **k)))
-assert res == {"done": 1, "cached": 1, "failed": 1, "waiting_source": 1}, res
+assert res == {"done": 1, "cached": 1, "failed": 1, "waiting_source": 1, "image_found": 0}, res
 assert [j.ep for j in q.jobs] == [3], [j.ep for j in q.jobs]            # faqat 3 dublyajga ketdi; 6 — bir xil video (cache)
 assert not any(u.endswith(("1.mp4", "2.mp4")) for u in downloads), downloads   # mavjud qismlar qayta yuklanmadi
 rows = {i["episode_number"]: i["status"] for i in db.source_items(db.source_series_get("onshort:t")["id"])}
@@ -298,6 +318,71 @@ info2 = sources.SourceInfo(adapter="onshort", url="u2", source_id="onshort:other
 assert asyncio.run(importer.ensure_series(info2))[0] == sid       # nom bo'yicha mavjud serial topiladi
 print("OK")
 ''')
+
+
+GATED_PAGE = (b"<title>Show | ONShort</title><div class='episode-strip'>"
+              + b"".join(b"<button class='episode-button' data-episode='%d' aria-label='Episode %d'><span>%d</span></button>" % (n, n, n)
+                         for n in range(1, 51))
+              + b"<section data-transport='rest-get' data-player-ticket='1.abc' data-player-endpoint='https://onshort.net/wp-json/onshort-player/v1/episode'>"
+                b"<video data-video playsinline preload='metadata'></video></section>")
+
+
+class OnShortRealStructureTests(unittest.TestCase):
+    """Haqiqiy sahifa tuzilishi (qism tugmalari data-episode, tokenli pleyer) — o'zim yozgan minimal fixture."""
+    U = "https://onshort.net/show/"
+
+    def _load(self):
+        a = sources.find_adapter(self.U)
+        a._cache.clear()
+        return a, asyncio.run(a.load(self.U, _fetch_map({self.U: (self.U, GATED_PAGE)})))
+
+    def test_50_buttons_detected_in_order(self):
+        _, info = self._load()
+        self.assertEqual([e.number for e in info.episodes], list(range(1, 51)))
+
+    def test_gated_player_gives_specific_reason_and_no_download(self):
+        a, info = self._load()
+        with self.assertRaises(sources.NoOpenSource) as cm:
+            asyncio.run(a.find_video(info.episodes[0], _fetch_map({self.U: (self.U, GATED_PAGE)})))
+        self.assertIn("ticket", str(cm.exception))
+        self.assertIn("olmaydi", str(cm.exception))
+
+    def test_open_data_src_mp4_is_used(self):
+        page = GATED_PAGE.replace(b"<video data-video", b"<video data-src='/files/episode-1.mp4' data-video")
+        a = sources.find_adapter(self.U)
+        a._cache.clear()
+        a.render = _norender
+        a.probe = ok_probe({"https://onshort.net/files/episode-1.mp4": ("video/mp4", 5000, MP4_HEAD)})
+        info = asyncio.run(a.load(self.U, _fetch_map({self.U: (self.U, page)})))
+        got = asyncio.run(a.find_video(info.episodes[0], _fetch_map({self.U: (self.U, page)})))
+        self.assertEqual(got, "https://onshort.net/files/episode-1.mp4")
+        with self.assertRaises(sources.NoOpenSource):                    # 2-qism uchun shu fayl ishlatilmaydi (raqami boshqa)
+            asyncio.run(a.find_video(info.episodes[1], _fetch_map({self.U: (self.U, page)})))
+
+
+class StatusGroupingTests(unittest.TestCase):
+    def test_ranges_and_grouped_errors(self):
+        self.assertEqual(importer._ranges([1, 2, 3, 5, 7, 8]), "1–3, 5, 7–8")
+        code = r'''
+import os, sys
+sys.path.insert(0, os.environ["DUBZO_ROOT"])
+os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"
+import db, importer
+ssid = db.source_series_link("onshort:z", "onshort", "https://onshort.net/z/", 3)
+for n in range(1, 51):
+    db.source_item_set(ssid, n, status="waiting_source", error="Video manbasi kutilmoqda: ticket")
+db.source_item_set(ssid, 7, status="failed", error="HTTP 404")
+db.source_item_set(ssid, 8, status="done", error="")
+t = importer.status_text()
+assert "aniqlangan qismlar: 50" in t and "uploaded (tayyor): 1 ta (8)" in t and "failed (xato): 1 ta (7)" in t, t
+assert t.count("ticket") == 1 and "HTTP 404" in t, t           # bir xil sabab 50 marta takrorlanmaydi
+print("OK")
+'''
+        import subprocess
+        env = dict(os.environ, DUBZO_ROOT=ROOT)
+        env.pop("DB_PATH", None)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-800:])
 
 
 if __name__ == "__main__":

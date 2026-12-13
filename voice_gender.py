@@ -385,3 +385,62 @@ def fuse_segments(
                 genders[i] = final
         report[sp] = rep
     return genders, speakers, spk_hz, report
+
+
+# ---------- Tembr (spektral) belgisi: formantlar orasidagi masofa ~ ovoz yo'li uzunligi ----------
+# F0 faqat "ton balandligi"; baland erkak (F0 150-200) va past ayol/bola F0 si bir-birining ustiga tushadi.
+# Formant masofasi (Δf = mean(F_n/(2n-1))) esa ovoz yo'li uzunligiga bog'liq: erkak ~ 500-530, ayol ~ 555-640, bola >= 650 Hz (Δf = 500 Hz = 17.5 sm yo'l).
+# DIQQAT: bu evristika sintetik (manba-filtr) signallarda tekshirilgan; haqiqiy nutqda ISHONCHLILIGI o'lchanmagan,
+# shuning uchun u faqat F0 noaniq zonasida ISHONCHNI tuzatadi va hech qachon yagona qaror emas.
+MALE_DF, FEMALE_DF, CHILD_DF = 530.0, 555.0, 650.0
+
+
+def formant_dispersion(pcm: array, start: float, end: float, sr: int = 8000) -> float | None:
+    """Median formant dispersion (Hz) yoki None (numpy yo'q / signal yetarli emas)."""
+    try:
+        import numpy as np
+    except Exception:  # noqa: BLE001  (yengil rejimda numpy yo'q)
+        return None
+    a, b = max(0, int(start * sr)), min(int(end * sr), len(pcm))
+    if b - a < int(0.25 * sr):
+        return None
+    x = np.asarray(pcm[a:b], dtype=np.float64)
+    x = np.append(x[0], x[1:] - 0.97 * x[:-1])
+    n, hop = int(0.03 * sr), int(0.015 * sr)
+    win = np.hamming(n)
+    vals: list[float] = []
+    for p in range(0, len(x) - n, hop):
+        fr = x[p:p + n]
+        if float(np.sqrt(np.mean(fr * fr))) < 60.0:
+            continue
+        fr = fr * win
+        r = np.correlate(fr, fr, "full")[n - 1:n + 11]
+        if r[0] <= 0:
+            continue
+        rr = np.correlate(fr, fr, "full")[n - 1:n + 10]
+        try:
+            T = np.array([[rr[abs(i - j)] for j in range(10)] for i in range(10)]) + np.eye(10) * rr[0] * 1e-6
+            ar = np.concatenate(([1.0], -np.linalg.solve(T, rr[1:11])))
+        except Exception:  # noqa: BLE001
+            continue
+        roots = [z for z in np.roots(ar) if z.imag > 0.01]
+        fb = sorted((np.angle(z) * sr / (2 * math.pi), -0.5 * sr / math.pi * math.log(abs(z))) for z in roots)
+        fm = [f for f, bw in fb if 200.0 < f < 3800.0 and bw < 350.0]
+        if len(fm) >= 3:
+            vals.append(sum(fm[i] / (2 * i + 1) for i in range(3)) / 3.0)
+    if len(vals) < 8:
+        return None
+    vals.sort()
+    return float(vals[len(vals) // 2])
+
+
+def timbre_label(df: float | None) -> str | None:
+    if df is None:
+        return None
+    if df >= CHILD_DF:
+        return "child"
+    if df < MALE_DF:
+        return "male"
+    if df >= FEMALE_DF:
+        return "female"
+    return None       # oraliq: noaniq

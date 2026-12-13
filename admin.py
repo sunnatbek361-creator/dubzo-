@@ -1236,7 +1236,7 @@ async def import_cb(c: CallbackQuery):
                                    + ("".join(f"\n⚠️ {w}" for w in warns)))
             res = await importer.run_import(bot, chat, uid, info, adapter, sid, plan.numbers, redo=job["mode"] == "redo")
             await bot.send_message(chat, f"🏁 Import tugadi: ✅ {res.get('done', 0)} · ♻️ {res.get('cached', 0)} · "
-                                   f"❌ {res.get('failed', 0)} · ⚠️ video manbasi kutilmoqda {res.get('waiting_source', 0)}\nBatafsil: /importstatus")
+                                   f"❌ {res.get('failed', 0)} · ⚠️ video manbasi kutilmoqda {res.get('waiting_source', 0)} · 🖼 faqat rasm {res.get('image_found', 0)}\nBatafsil: /importstatus")
         except (ValueError, sources.SourceError) as e:
             await bot.send_message(chat, f"❌ {e}")
         except Exception as e:  # noqa: BLE001
@@ -1251,6 +1251,86 @@ async def import_cb(c: CallbackQuery):
 
 
 _IMP_TASKS: set = set()
+
+
+def _jq():
+    import runner
+    return runner.queue
+
+
+@router.message(Command("jobs"))
+async def jobs_cmd(m: Message, command: CommandObject):
+    """Dublyaj navbati (DBda saqlanadi): /jobs [queued|running|failed|done|all]"""
+    arg = (command.args or "").strip().lower()
+    sts = None if arg == "all" else ([arg] if arg in ("queued", "running", "failed", "done", "cancelled", "held") else ["queued", "running", "held", "failed"])
+    rows = _jq().list(25, sts)
+    head = f"📋 Navbat {'⏸ PAUZADA' if _jq().paused() else '▶️ ishlayapti'} · parallel: {cfg.get('dub_workers') or 3}"
+    if not rows:
+        return await m.answer(head + "\nBo'sh.")
+    lines = [f"#{r['id']} {r['status']} p{r['priority']} x{r['attempts']} {r['jkey'][:34]}" + (f" — {r['error'][:50]}" if r["error"] else "") for r in rows]
+    await m.answer(head + "\n" + "\n".join(lines) + "\n\n/jobpause /jobresume /jobcancel <id> /jobhold <id> /jobunhold <id> /jobretry <id> /jobprio <id> <1-9> /perf")
+
+
+@router.message(Command("jobpause"))
+async def jobpause_cmd(m: Message):
+    await _jq().pause()
+    await m.answer("⏸ Navbat pauzada (ishlayotganlari tugaydi, yangisi olinmaydi). Davom: /jobresume")
+
+
+@router.message(Command("jobresume"))
+async def jobresume_cmd(m: Message):
+    await _jq().resume()
+    await m.answer("▶️ Navbat davom etmoqda")
+
+
+async def _job_id_cmd(m: Message, command: CommandObject, fn):
+    a = (command.args or "").split()
+    if not a or not a[0].isdigit():
+        return await m.answer("Job ID kerak (/jobs)")
+    await m.answer(await fn(int(a[0]), a))
+
+
+@router.message(Command("jobcancel"))
+async def jobcancel_cmd(m: Message, command: CommandObject):
+    await _job_id_cmd(m, command, lambda i, a: _jq().cancel(i))
+
+
+@router.message(Command("jobhold"))
+async def jobhold_cmd(m: Message, command: CommandObject):
+    await _job_id_cmd(m, command, lambda i, a: _jq().hold(i, True))
+
+
+@router.message(Command("jobunhold"))
+async def jobunhold_cmd(m: Message, command: CommandObject):
+    await _job_id_cmd(m, command, lambda i, a: _jq().hold(i, False))
+
+
+@router.message(Command("jobretry"))
+async def jobretry_cmd(m: Message, command: CommandObject):
+    await _job_id_cmd(m, command, lambda i, a: _jq().retry(i))
+
+
+@router.message(Command("jobprio"))
+async def jobprio_cmd(m: Message, command: CommandObject):
+    a = (command.args or "").split()
+    if len(a) != 2 or not all(x.isdigit() for x in a) or not 1 <= int(a[1]) <= 9:
+        return await m.answer("/jobprio <id> <1-9>  (1 = eng birinchi)")
+    await m.answer(await _jq().set_priority(int(a[0]), int(a[1])))
+
+
+@router.message(Command("perf"))
+async def perf_cmd(m: Message):
+    """Bosqich vaqtlari (oxirgi 200 job): qaysi bosqich eng ko'p vaqt oladi."""
+    p = _jq().perf()
+    if not p["stages"]:
+        return await m.answer("Hali statistika yo'q (job tugagach to'planadi).")
+    lines = [f"⏱ Oxirgi joblar: ✅ {p['done']} · ❌ {p['failed']} · muvaffaqiyat {p['success_pct']}%"]
+    for k, v in sorted(p["stages"].items(), key=lambda kv: -kv[1]["total"]):
+        if k != "total":
+            lines.append(f"{k}: o'rtacha {v['avg']}s · maks {v['max']}s · n={v['n']}" + (" 🐢" if k == p["slowest"] else ""))
+    if "total" in p["stages"]:
+        lines.append(f"JAMI o'rtacha: {p['stages']['total']['avg']}s")
+    await m.answer("\n".join(lines))
 
 
 @router.message(Command("sponsordel"))

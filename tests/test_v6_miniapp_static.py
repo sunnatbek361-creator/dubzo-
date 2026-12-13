@@ -74,6 +74,26 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SponsorWebViewStatic(unittest.TestCase):
+    """Sponsor pleyer kodi (STATIK). Haqiqiy Android Telegram WebView'da ijro BLOCKED — qurilma kerak."""
+    def body(self):
+        a = HTML.index("function runSponsor(")
+        return HTML[a:HTML.index("function runStatic(")]
+
+    def test_attributes_and_events(self):
+        b = self.body()
+        for needle in ('"webkit-playsinline"', '"playsinline"', "v.onplaying", "v.onended", "v.onerror", "showTap", "v.muted=true",
+                       'clog("sp_timeout"', "guard=setTimeout"):
+            self.assertIn(needle, b, needle)
+
+    def test_error_and_end_are_single_shot(self):
+        b = self.body()
+        self.assertIn("if(done)return;done=true", b)              # takroriy ended/error/skip bir marta
+        self.assertIn("v.onerror=()=>{", b)
+        self.assertRegex(b, r"onerror=\(\)=>\{[^}]*fin\(false\)")      # xato — kutib qolmaydi
+        self.assertIn('$("vid").pause()', b)                      # asosiy video bilan bir vaqtda emas
+
+
 class CommandGuardStatic(unittest.TestCase):
     """Bot buyruqlari: STATIK tekshiruv — admin buyruqlari faqat admin filtri ostida (aiogram yo'q — haqiqiy bot sinovi BLOCKED)."""
     PUBLIC = {"start", "cancel", "ref", "help"}

@@ -61,7 +61,7 @@ def build_report(lines, infos, plan, res, translator: str = "") -> str:
     return "\n".join(rows)
 
 
-def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = ""):
+def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None):
     """Qatorlar bo'yicha audio yo'llari ro'yxati (None = ovoz yo'q) yoki None (eski yo'l ishlatilsin)."""
     if not tts.engine_active(db):
         _write_report(wd, "🔊 Ovoz: eski TTS yo'li (ElevenLabs/Edge) — yangi provayderlar sozlanmagan yoki TTS_ENGINE=legacy")
@@ -78,7 +78,7 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
             continue
         rate = cloud_dub._combine_rate(cloud_dub._adaptive_rate(txt, speech_durs[i]), rate_offs[sp])
         lines.append(tts.ScriptLine(i, txt, sp, speech_durs[i], {"rate": rate}))
-    infos = build_speaker_infos(speakers, genders, hints, speech_durs)
+    infos = build_speaker_infos(speakers, genders, hints, speech_durs, timbres)
     for sp, info in infos.items():
         info.params = {"pitch": pitch_map.get(sp, "+0Hz")}
 

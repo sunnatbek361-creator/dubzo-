@@ -23,6 +23,7 @@ class Page(HTMLParser):
         self.jsonld: list = []
         self._ld = False
         self._ld_buf: list[str] = []
+        self.data_episodes: set[int] = set()
         self.blobs: list = []                         # <script type="application/json"> (Next/Nuxt ma'lumotlari) — JS bajarilmasdan
         self._bl = False
         self._bl_buf: list[str] = []
@@ -31,6 +32,12 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
+        de = a.get("data-episode", "").strip()
+        if de.isdigit() and 0 < int(de) < 5000:             # <button data-episode="N"> kabi qism tugmalari (havolasiz)
+            self.data_episodes.add(int(de))
+        for k in ("data-src", "data-video", "data-url", "data-source"):   # ochiq fayl bo'lsagina (.mp4/.webm/.mov/.m4v)
+            if a.get(k, "").split("?")[0].lower().endswith(VIDEO_EXT):
+                self._add_video(a[k], a.get("type", ""))
         if tag == "meta":
             key = (a.get("property") or a.get("name") or "").lower()
             if key and a.get("content") and key not in self.meta:

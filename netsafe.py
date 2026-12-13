@@ -131,6 +131,8 @@ async def download(url: str, dest: str, *, max_mb: int = 300, timeout: float = 9
                 ct = (r.headers.get("Content-Type") or "").lower()
                 if video and (ct.startswith("text/") or "mpegurl" in ct or "json" in ct):
                     raise UnsafeURL("havola video fayl emas (sahifa/HLS). To'g'ridan-to'g'ri .mp4 havola kerak")
+                if video and ct.startswith("image/"):
+                    raise UnsafeURL("havola RASM (" + ct + "), video emas — video o'rnida ishlatilmaydi")
                 if not video and not ct.startswith("image/"):
                     raise UnsafeURL("havola rasm emas")
                 cl = r.headers.get("Content-Length")
@@ -143,4 +145,30 @@ async def download(url: str, dest: str, *, max_mb: int = 300, timeout: float = 9
                             raise UnsafeURL(f"fayl {max_mb} MB dan katta")
                         f.write(chunk)
                 return total
+    raise UnsafeURL("juda ko'p yo'naltirish (redirect)")
+
+
+async def probe(url: str, *, timeout: float = 15.0, resolver=resolve_host) -> tuple[str, int, str, int, bytes]:
+    """Havolani yuklab OLMASDAN tekshiradi: Range bilan faqat boshidagi 4 KB. SSRF himoyasi + redirect qo'lda.
+    Qaytaradi: (oxirgi_url, status, content_type, to'liq_hajm, fayl_boshi). Cookie/sessiya saqlanmaydi."""
+    import aiohttp
+    cur = check_url(url, resolver=resolver)
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), cookie_jar=aiohttp.DummyCookieJar()) as s:
+        for hop in range(MAX_REDIRECTS + 1):
+            async with s.get(cur, allow_redirects=False,
+                             headers={"User-Agent": "Mozilla/5.0 (compatible; DubzoBot/6.5)", "Range": "bytes=0-4095"}) as r:
+                if r.status in (301, 302, 303, 307, 308):
+                    cur = next_redirect(cur, r.headers.get("Location", ""), hop, resolver=resolver)
+                    continue
+                ct = (r.headers.get("Content-Type") or "").lower()
+                total = 0
+                cr = r.headers.get("Content-Range", "")
+                if "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                    total = int(cr.rsplit("/", 1)[1])
+                elif (r.headers.get("Content-Length") or "").isdigit():
+                    total = int(r.headers["Content-Length"])
+                head = b""
+                if r.status in (200, 206):
+                    head = await r.content.read(4096)
+                return cur, r.status, ct, total, head
     raise UnsafeURL("juda ko'p yo'naltirish (redirect)")

@@ -10,6 +10,7 @@ Kalit siyosati: 1-kalit limiti tugasa 2-kalitga O'TILMAYDI (limitni aylanib o'ti
 from __future__ import annotations
 
 import asyncio
+import time
 import json
 import logging
 import random
@@ -304,14 +305,18 @@ async def make_brief(translator: "GeminiClient", texts: list[str], limit_chars: 
 
 async def translate_all(texts: list[str], target: str, slots, hints, budgets, *, system_prompt: str,
                         char_budget: Callable[[float], int], translator: GeminiClient,
-                        reviewer: GeminiClient | None = None) -> tuple[Result, dict]:
+                        reviewer: GeminiClient | None = None, parallel: int = 1) -> tuple[Result, dict]:
     """Barcha satrlar: tarjimon -> (ixtiyoriy) muharrir. Qaytaradi: (natija, {'model','edits','reviewed'})."""
-    out: Result = []
-    info = {"model": "", "edits": 0, "reviewed": False, "brief": False}
+    info = {"model": "", "edits": 0, "reviewed": False, "brief": False, "chunks": 0, "parallel": 1, "sec": 0.0}
+    t0 = time.monotonic()
     brief = await make_brief(translator, texts)
     info["brief"] = brief is not None
-    for start in range(0, len(texts), CHUNK):
-        end = min(start + CHUNK, len(texts))
+    spans = [(st, min(st + CHUNK, len(texts))) for st in range(0, len(texts), CHUNK)]
+    par = max(1, min(int(parallel or 1), len(spans) or 1))
+    info["chunks"], info["parallel"] = len(spans), par
+    sem = asyncio.Semaphore(par)
+
+    async def one(start: int, end: int):
         lines = []
         for j, idx in enumerate(range(start, end)):
             item = {"i": j, "sec": round(slots[idx], 1) if slots else 3.0,
@@ -326,29 +331,37 @@ async def translate_all(texts: list[str], target: str, slots, hints, budgets, *,
         user: dict = {"lines": lines}
         if brief:
             user["brief"] = brief          # butun epizod konteksti: ismlar, sen/siz, atamalar barcha bo'laklarda bir xil
-        if out:
-            user["prev"] = [o[0] for o in out[-4:]]
-        draft = None
-        for attempt in range(2):                       # javob to'liq bo'lmasa bir marta qayta so'raymiz
-            parsed = await translator.generate_json(system_prompt, json.dumps(user, ensure_ascii=False))
-            try:
-                draft = parse_translations(parsed, lines)
-                break
-            except TransientError:
-                if attempt:
-                    raise
-        info["model"] = translator.used_model
-        if reviewer is not None:
-            rev_lines = [{"i": l["i"], "src": l["text"], "t": d[0], "spk": d[2] or "", "max_chars": l["max_chars"]}
-                         for l, d in zip(lines, draft)]
-            try:
-                rp = await reviewer.generate_json(REVIEW_SYSTEM, json.dumps({"lines": rev_lines, **({"brief": brief} if brief else {})}, ensure_ascii=False), 0.2)
-                draft, n = apply_edits(rp, lines, draft)
-                info["edits"] += n
-                info["reviewed"] = True
-            except Exception as e:                      # muharrir xatosi tarjimani to'xtatmaydi
-                log.warning("Gemini muharrir ishlamadi (qoralama qoldi): %s", scrub(f"{type(e).__name__}: {e}")[:150])
-        out.extend(draft)
+        if start:
+            # Bo'laklar parallel ishlaydi, shuning uchun kontekst ASL matndan olinadi (oldingi bo'lak tarjimasini kutmaymiz)
+            user["prev"] = texts[max(0, start - 4):start]
+        if end < len(texts):
+            user["next"] = texts[end:end + 2]
+        async with sem:
+            draft = None
+            for attempt in range(2):                   # javob to'liq bo'lmasa bir marta qayta so'raymiz
+                parsed = await translator.generate_json(system_prompt, json.dumps(user, ensure_ascii=False))
+                try:
+                    draft = parse_translations(parsed, lines)
+                    break
+                except TransientError:
+                    if attempt:
+                        raise
+            info["model"] = translator.used_model
+            if reviewer is not None:
+                rev_lines = [{"i": l["i"], "src": l["text"], "t": d[0], "spk": d[2] or "", "max_chars": l["max_chars"]}
+                             for l, d in zip(lines, draft)]
+                try:
+                    rp = await reviewer.generate_json(REVIEW_SYSTEM, json.dumps({"lines": rev_lines, **({"brief": brief} if brief else {})}, ensure_ascii=False), 0.2)
+                    draft, n = apply_edits(rp, lines, draft)
+                    info["edits"] += n
+                    info["reviewed"] = True
+                except Exception as e:                  # muharrir xatosi tarjimani to'xtatmaydi
+                    log.warning("Gemini muharrir ishlamadi (qoralama qoldi): %s", scrub(f"{type(e).__name__}: {e}")[:150])
+            return draft
+
+    drafts = await asyncio.gather(*(one(a, b) for a, b in spans))   # natija asl vaqt tartibida birlashtiriladi
+    out: Result = [row for d in drafts for row in d]
+    info["sec"] = round(time.monotonic() - t0, 2)
     return out, info
 
 
@@ -378,6 +391,10 @@ def run(texts, target, slots, hints, budgets, *, env_get: Callable[[str], str], 
     if not k1:
         raise RuntimeError("Gemini: GEMINI_API_KEY_1 yo'q")
     models = [m.strip() for m in (env_get("gemini_models") or "").replace(";", ",").split(",") if m.strip()] or list(DEFAULT_MODELS)
+    try:
+        par = max(1, min(8, int(float(env_get("gemini_parallel") or 3))))
+    except ValueError:
+        par = 3
     review = (env_get("gemini_review") or "1").lower() not in ("0", "off", "false", "no")
 
     async def go():
@@ -387,7 +404,7 @@ def run(texts, target, slots, hints, budgets, *, env_get: Callable[[str], str], 
             r = (GeminiClient(k2, models, tr, gate=_gate_for(k2, env_get))
                  if (k2 and review and k2.reveal() != k1.reveal()) else None)
             return await translate_all(texts, target, slots, hints, budgets, system_prompt=system_prompt,
-                                       char_budget=char_budget, translator=t, reviewer=r)
+                                       char_budget=char_budget, translator=t, reviewer=r, parallel=par)
         finally:
             await tr.aclose()
     return asyncio.run(go())

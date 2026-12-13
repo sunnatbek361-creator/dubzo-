@@ -39,25 +39,36 @@ class Tracker:
     def start(self, job, worker: int = 0) -> int:
         with self._lock:
             self._seq += 1
-            self.running[self._seq] = {"label": self.label(job), "stage": "boshlandi", "since": self._clock(), "worker": worker}
+            now = self._clock()
+            self.running[self._seq] = {"label": self.label(job), "stage": "boshlandi", "since": now, "worker": worker,
+                                       "stage_since": now, "timings": {}}
             return self._seq
 
     def stage(self, key: int, stage: str):
         with self._lock:
             if key in self.running:
-                self.running[key]["stage"] = stage
+                r = self.running[key]
+                now = self._clock()
+                r["timings"][r["stage"]] = round(r["timings"].get(r["stage"], 0.0) + now - r["stage_since"], 2)   # oldingi bosqich vaqti
+                r["stage"], r["stage_since"] = stage, now
 
-    def finish(self, key: int, ok: bool, error: str = ""):
+    def finish(self, key: int, ok: bool, error: str = "") -> dict:
+        """Tugatadi va bosqichlar bo'yicha vaqtni (soniya) qaytaradi: {bosqich: sekund, ..., 'total': ...}."""
         with self._lock:
             info = self.running.pop(key, None)
             if info is None:
-                return
+                return {}
+            now = self._clock()
+            tm = dict(info["timings"])
+            tm[info["stage"]] = round(tm.get(info["stage"], 0.0) + now - info["stage_since"], 2)
+            tm["total"] = round(now - info["since"], 2)
             if ok:
                 self.done += 1
             else:
                 self.failed += 1
             self.recent.appendleft({"label": info["label"], "ok": ok, "error": error[:200],
-                                    "seconds": round(self._clock() - info["since"], 1)})
+                                    "seconds": round(self._clock() - info["since"], 1), "stages": tm})
+            return tm
 
     def snapshot(self, queued: int) -> dict:
         with self._lock:

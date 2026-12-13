@@ -2,14 +2,15 @@
 
 MUHIM (halollik): ONShort boshqa platformalardagi serialni YIG'UVCHI katalog. Sahifada ochiq (login/to'lovsiz)
 to'g'ridan-to'g'ri video fayl bo'lmasa, video olinmaydi va sabab aniq aytiladi — himoyani aylanib o'tish yo'q.
-Sahifa tuzilmasi haqiqiy saytda sinab ko'rilmagan: ajratish umumiy (og:/JSON-LD/<video>/havola nomlari) usullarga asoslangan.
+Sahifa tuzilishi haqiqiy sahifa HTML'i bilan tekshirilgan: qismlar <button data-episode=N>; <video> da src yo'q, pleyer tokenli oqim oladi.
 """
 from __future__ import annotations
 
 import re
 from urllib.parse import urlparse
 
-from . import Adapter, EpisodeRef, SourceError, SourceInfo, register
+from . import ImageOnly, NoOpenSource, Adapter, EpisodeRef, SourceError, SourceInfo, register
+from . import medialinks
 from .htmlparse import declared_range, episode_number, json_episodes, jsonld_series, parse
 
 HOSTS = ("onshort.net", "www.onshort.net")
@@ -54,6 +55,8 @@ class OnShort(Adapter):
             n = episode_number(text, href)
             if n and n not in eps:
                 eps[n] = EpisodeRef(number=n, title=text[:120], page_url=href)
+        for n in sorted(p.data_episodes):                      # <button data-episode="N"> (ONShort qism tugmalari havolasiz)
+            eps.setdefault(n, EpisodeRef(number=n, title=f"Episode {n}", page_url=final))
         for n, page_url, vid_url in json_episodes(p):          # HTML ichiga yozilgan JSON (JavaScript bajarilmaydi)
             if page_url and (urlparse(page_url).hostname or "").lower() not in HOSTS:
                 page_url = ""
@@ -66,8 +69,14 @@ class OnShort(Adapter):
                 eps[n] = EpisodeRef(number=n)
             if added:
                 info.notes.append(f"{rng[0]}–{rng[1]} diapazondagi {len(added)} ta qism havolasiz — «Video manbasi kutilmoqda» holatida.")
-        for v in p.videos:                  # serial sahifasining o'zida ochiq video bo'lsa — 1-qism sifatida
-            eps.setdefault(1, EpisodeRef(number=1, title=title)).video_url = v
+        for v in p.videos:                  # sahifadagi ochiq video: raqami fayl nomida bo'lsa o'sha qismga; raqamsiz bo'lsa faqat 1 qismli sahifada
+            n = medialinks.episode_of(v)
+            if n:
+                e = eps.setdefault(n, EpisodeRef(number=n))
+                e.video_url = e.video_url or v
+            elif len(eps) <= 1:
+                e = eps.setdefault(1, EpisodeRef(number=1, title=title))
+                e.video_url = e.video_url or v
         info.episodes = [eps[k] for k in sorted(eps)]
         if not info.episodes:
             info.notes.append("Sahifada qismlar ro'yxati topilmadi: u JavaScript orqali keyin yuklanadigan bo'lishi mumkin "
@@ -77,16 +86,69 @@ class OnShort(Adapter):
                               "Faqat nom/poster/tavsif/qismlar ro'yxati olinadi.")
         return info
 
+    GATED_MARK = (b"data-player-ticket", b"onshort-player/v1", b"X-ONShort-Ticket")
+    GATED_REASON = ("Video manbasi kutilmoqda: sahifada ochiq video fayl yo'q. ONShort pleyeri qismni sessiyaga bog'langan "
+                    "(ticket/token) va muddati tugaydigan oqim sifatida beradi — Dubzo bunday himoyalangan oqimni olmaydi. "
+                    "Qismni o'zingiz yuklab botga yuboring yoki ruxsat etilgan to'g'ridan-to'g'ri .mp4 havola bering: "
+                    "/import <mp4-havola> only <N> sid=<serial>")
+    PLAIN_REASON = ("Video manbasi kutilmoqda: sahifada <video>/<source>/data-src da ochiq video fayl (.mp4/.webm/.mov) "
+                    "topilmadi (login, token, HLS yoki DRM bo'lishi mumkin). Himoya aylanib o'tilmaydi.")
+
+    def __init__(self):
+        self._cache: dict[str, tuple[float, object, bool, int]] = {}
+        self.probe = None                       # test uchun almashtiriladi; None = netsafe.probe
+        self.render = None                      # None = sozlamaga qarab Playwright (bo'lsa)
+        self.last_scan: dict[str, object] = {}  # page_url -> medialinks.Scan (admin diagnostikasi uchun)
+
+    def _renderer(self):
+        if self.render is not None:
+            return self.render
+        try:
+            import config as cfg
+            if (cfg.get("onshort_render") or "1").lower() in ("0", "off", "false", "no"):
+                return None
+        except Exception:  # noqa: BLE001
+            pass
+        from . import render
+        return render.render_page if render.available() else None
+
+    async def _scan(self, page_url: str, fetch):
+        import time
+        hit = self._cache.get(page_url)
+        if hit and time.time() - hit[0] <= 120:       # 50 qism uchun bir sahifa 50 marta yuklanmaydi/tekshirilmaydi
+            return hit[1], hit[2], hit[3]
+        final, body, _ = await fetch(page_url)
+        if (urlparse(final).hostname or "").lower() not in HOSTS:
+            raise NoOpenSource("Video manbasi kutilmoqda: sahifa boshqa domenga yo'naltirildi — rad etildi")
+        p = parse(body, final)
+        probe = self.probe
+        if probe is None:
+            import netsafe
+            probe = netsafe.probe
+        sc = await medialinks.scan_page(final, body, probe=probe, render=self._renderer())
+        gated = any(m in body for m in self.GATED_MARK) or bool(sc.blocked())
+        total = max(1, len(p.data_episodes))
+        self._cache[page_url] = (time.time(), sc, gated, total)
+        self.last_scan[page_url] = sc
+        return sc, gated, total
+
     async def find_video(self, ep: EpisodeRef, fetch) -> str:
-        if ep.video_url:
+        """Ochiq, TEKSHIRILGAN video fayl bo'lsagina qaytaradi. Faqat rasm topilsa ImageOnly; aks holda NoOpenSource."""
+        if ep.video_url and medialinks.kind_by_ext(ep.video_url) != "image":
             return ep.video_url
         if not ep.page_url:
-            return ""
-        final, body, _ = await fetch(ep.page_url)
-        if (urlparse(final).hostname or "").lower() not in HOSTS:
-            return ""
-        p = parse(body, final)
-        return p.videos[0] if p.videos else ""
+            raise NoOpenSource("Video manbasi kutilmoqda: bu qism uchun sahifa havolasi ham, video havolasi ham yo'q")
+        sc, gated, total = await self._scan(ep.page_url, fetch)
+        link = medialinks.pick_video(sc, ep.number, total)
+        if link:
+            return link.url
+        # rasm faqat SHU qismga tegishli bo'lsa (fayl nomi/data-episode) yoki sahifa bitta qismli bo'lsa — boshqa qismlarga tegmaydi
+        imgs = [l for l in sc.images() if l.episode == ep.number or (l.episode is None and total <= 1)]
+        imgs.sort(key=lambda l: "/wp-content/" not in l.url)
+        if imgs:
+            raise ImageOnly(f"Faqat rasm topildi (video emas): {imgs[0].ext or 'rasm'} — cover bo'lishi mumkin. "
+                            + (self.GATED_REASON if gated else self.PLAIN_REASON), imgs[0].url)
+        raise NoOpenSource((self.GATED_REASON if gated else self.PLAIN_REASON) + " [" + sc.summary() + "]")
 
 
 register(OnShort())

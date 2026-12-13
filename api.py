@@ -87,6 +87,39 @@ async def tg_hook(secret: str, request: Request, x_telegram_bot_api_secret_token
 
 
 # ---------- Mini app ----------
+_T0 = time.time()
+
+
+@app.get("/health")
+async def health():
+    """Railway healthcheck: sir (kalit/token) qaytarmaydi. DB, disk, xotira, navbat."""
+    out = {"ok": True, "uptime_s": int(time.time() - _T0)}
+    try:
+        db._x("SELECT 1 AS x", (), "one")
+        out["db"] = "ok"
+    except Exception as e:  # noqa: BLE001
+        out["db"] = "xato"
+        out["ok"] = False
+        log.warning("health db: %s", type(e).__name__)
+    try:
+        d = os.path.dirname(os.path.abspath(cfg.get("storage_dir") or ".")) or "."
+        u = shutil.disk_usage(d)
+        out["disk_free_mb"] = u.free // 2**20
+        out["disk_used_pct"] = round(100 * (u.total - u.free) / max(1, u.total), 1)
+    except Exception:  # noqa: BLE001
+        out["disk_free_mb"] = None
+    try:
+        import resource
+        out["mem_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+    except Exception:  # noqa: BLE001
+        out["mem_mb"] = None
+    try:
+        out["queue"] = runner.queue.qsize()
+    except Exception:  # noqa: BLE001
+        out["queue"] = None
+    return out
+
+
 @app.get("/api/config")
 async def config():
     return {"adsgram": cfg.get("adsgram_block_id") or "",
@@ -199,6 +232,26 @@ async def _bot_watermark() -> str:
         except Exception:
             pass
     return "Dubzo"
+
+
+_clog_hits: dict[int, list[float]] = {}
+
+
+@app.post("/api/clog")
+async def clog(body: dict, x_init_data: str = Header("")):
+    """Mini App (Telegram WebView) xatolarini kuzatish: sponsor video xatolari va hokazo. Kalit/maxfiy ma'lumot qabul qilinmaydi,
+    uzunlik cheklangan, foydalanuvchiga 1 daqiqada 20 tagacha."""
+    uid = auth(x_init_data)["id"]
+    now = time.time()
+    hits = [t for t in _clog_hits.get(uid, []) if now - t < 60]
+    if len(hits) >= 20:
+        return {"ok": False}
+    hits.append(now)
+    _clog_hits[uid] = hits
+    k = re.sub(r"[^\w.\-]", "_", str(body.get("k", ""))[:40])
+    d = re.sub(r"[\r\n]+", " ", str(body.get("d", ""))[:300])
+    logging.warning("[webview] uid=%s %s %s", uid, k, d)
+    return {"ok": True}
 
 
 _media_hits: dict[int, list[float]] = {}

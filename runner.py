@@ -31,7 +31,8 @@ class Job:
 
 dp = Dispatcher(storage=MemoryStorage())
 bot: Bot | None = None
-queue: asyncio.Queue = asyncio.Queue()
+import jobqueue  # noqa: E402
+queue = jobqueue.JobQueue(Job)        # doimiy (DB) navbat: asyncio.Queue bilan mos API
 _poll_task: asyncio.Task | None = None
 
 

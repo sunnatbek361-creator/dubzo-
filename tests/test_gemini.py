@@ -252,3 +252,29 @@ class GateTests(unittest.TestCase):
         g3 = _gate_for(Secret("other_key_abcdef"), lambda k: "")
         self.assertIs(g1, g2)
         self.assertIsNot(g1, g3)
+
+
+class ParallelTranslateTests(unittest.TestCase):
+    def test_chunks_run_concurrently_and_merge_in_original_order(self):
+        import asyncio as aio
+        import geminitr
+        state = {"cur": 0, "max": 0}
+
+        class Fake:
+            used_model = "fake"
+
+            async def generate_json(self, system, user, temp=0.4):
+                u = json.loads(user)
+                state["cur"] += 1
+                state["max"] = max(state["max"], state["cur"])
+                await aio.sleep(0.05)
+                state["cur"] -= 1
+                if "edits" in system.lower() and False:
+                    return {}
+                return {"translations": [{"i": l["i"], "t": "T:" + l["text"], "g": "m", "spk": "M1"} for l in u["lines"]]}
+        texts = [f"line {i}" for i in range(130)]
+        out, info = aio.run(geminitr.translate_all(texts, "uz", None, None, None, system_prompt="s",
+                                                   char_budget=lambda s: 80, translator=Fake(), parallel=4))
+        self.assertEqual([o[0] for o in out], ["T:" + t for t in texts])     # tartib saqlangan
+        self.assertGreaterEqual(state["max"], 3)                              # haqiqatan parallel
+        self.assertEqual((info["chunks"], info["parallel"]), (4, 4))
