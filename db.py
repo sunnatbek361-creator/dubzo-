@@ -57,6 +57,8 @@ _MIGRATIONS = (
     "ALTER TABLE episodes ADD COLUMN duration REAL DEFAULT 0",
     "ALTER TABLE episodes ADD COLUMN vhash TEXT DEFAULT ''",
     "ALTER TABLE episodes ADD COLUMN backup_ts INTEGER DEFAULT 0",
+    "ALTER TABLE source_items ADD COLUMN duration REAL DEFAULT 0",
+    "ALTER TABLE source_items ADD COLUMN dup_of INTEGER DEFAULT 0",
     "ALTER TABLE series ADD COLUMN poster_fid TEXT DEFAULT ''",
     "ALTER TABLE series ADD COLUMN meta_sig TEXT DEFAULT ''",
     "ALTER TABLE episodes ADD COLUMN premium_only INTEGER DEFAULT 0",
@@ -522,7 +524,7 @@ def source_series_link(source_id: str, adapter: str, url: str, series_id: int) -
 
 def source_item_set(ssid: int, ep: int, **kw):
     """Qismni yaratadi/yangilaydi (bir (serial, qism) uchun faqat bitta yozuv: takror yaratilmaydi)."""
-    cols = {"page_url", "video_url", "status", "error", "attempts", "sha1", "chat_id"}
+    cols = {"page_url", "video_url", "status", "error", "attempts", "sha1", "chat_id", "duration", "dup_of"}
     bad = set(kw) - cols
     if bad:
         raise ValueError(f"noma'lum ustun: {bad}")
@@ -545,7 +547,7 @@ def source_item_by_sha(sha1: str, exclude_ssid: int = 0, exclude_ep: int = 0):
 def source_unfinished():
     """Qayta ishga tushganda tiklash uchun: tugamagan qismlar (pending/downloading/dubbing)."""
     return _x("SELECT i.*, s.adapter, s.series_id, s.url AS surl FROM source_items i JOIN source_series s ON s.id=i.source_series_id "
-              "WHERE i.status IN ('pending','scanning','video_found','downloading','downloaded','dubbing') ORDER BY i.source_series_id, i.episode_number", (), "all")
+              "WHERE i.status IN ('pending','scanning','video_found','downloading','validating','downloaded','dubbing') ORDER BY i.source_series_id, i.episode_number", (), "all")
 
 
 # ---- zaxira kanal: qayta urinish navbati, raqami aniqlanmagan videolar, qism hash/vaqti ----

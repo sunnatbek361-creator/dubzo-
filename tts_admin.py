@@ -223,3 +223,72 @@ async def cmd_importkeys(m: Message, command: CommandObject, bot: Bot):
 async def cmd_keys(m: Message):
     import db
     await m.answer(keystore.cmd_keys(db, dict(os.environ)))
+
+
+# ---------- v6.6: doimiy personajlar (serial bo'yicha) ----------
+@router.message(Command("characters"))
+async def cmd_characters(m: Message, command: CommandObject):
+    import characters
+    a = (command.args or "").strip()
+    if not a.isdigit():
+        return await m.answer("/characters <serial_id> — serialning doimiy personajlari va ovozlari")
+    rows = characters.list_chars(int(a))
+    if not rows:
+        return await m.answer("Bu serialda hali personaj yo'q (dublyajdan keyin paydo bo'ladi).")
+    out = [f"🎭 Serial {a}: {len(rows)} personaj"]
+    for r in rows[:40]:
+        v = f"{r['voice_provider']}:{r['voice_id']}" if r["voice_id"] else "ovoz hali tanlanmagan"
+        flag = (" ✅admin" if r["approved_by_admin"] else "") + (" ⚠️tasdiq kerak" if r["needs_review"] else "")
+        out.append(f"c{r['character_id']} · {html.escape(r['character_name'])} · {r['voice_gender']} · "
+                   f"F0≈{r['f0']:.0f} · {html.escape(v)}{flag}")
+        if r["note"] and r["needs_review"]:
+            out.append("   ↳ " + html.escape(r["note"]))
+    out.append("\n/charvoice c<ID> REF · /charname c<ID> NOM · /charapprove c<ID> · /charmerge c<ID> c<ID>")
+    await m.answer("\n".join(out), parse_mode="HTML")
+
+
+def _cid(s: str):
+    s = (s or "").lower().lstrip("c")
+    return int(s) if s.isdigit() else None
+
+
+@router.message(Command("charvoice"))
+async def cmd_charvoice(m: Message, command: CommandObject):
+    import characters
+    a = (command.args or "").split()
+    cid = _cid(a[0]) if a else None
+    row = characters.get(cid) if cid else None
+    if len(a) != 2 or not row:
+        return await m.answer("/charvoice c<ID> REF   (REF: /ttsvoices dagi provayder:ovoz)")
+    try:
+        tts.get_manager().bind_speaker(f"series:{row['series_id']}", characters.key(cid), a[1])
+    except ValueError as e:
+        return await m.answer(f"❌ {e}")
+    characters.sync_voice(cid, a[1], row["voice_gender"], 1.0, True)
+    await m.answer("✅ Ovoz admin tomonidan tasdiqlandi — keyingi qismlarda avtomatik o'zgarmaydi.")
+
+
+@router.message(Command("charname"))
+async def cmd_charname(m: Message, command: CommandObject):
+    import characters
+    a = (command.args or "").split(maxsplit=1)
+    cid = _cid(a[0]) if a else None
+    if len(a) != 2 or not cid or not characters.rename(cid, a[1]):
+        return await m.answer("/charname c<ID> Nom")
+    await m.answer("✅ Nom saqlandi.")
+
+
+@router.message(Command("charapprove"))
+async def cmd_charapprove(m: Message, command: CommandObject):
+    import characters
+    cid = _cid((command.args or "").strip())
+    await m.answer("✅ Tasdiqlandi." if cid and characters.approve(cid) else "/charapprove c<ID>")
+
+
+@router.message(Command("charmerge"))
+async def cmd_charmerge(m: Message, command: CommandObject):
+    import characters
+    a = (command.args or "").split()
+    if len(a) != 2 or not _cid(a[0]) or not _cid(a[1]):
+        return await m.answer("/charmerge c<MANBA> c<MAQSAD> — bir personaj ikkiga bo'lingan bo'lsa birlashtiradi")
+    await m.answer("✅ " + characters.merge(_cid(a[0]), _cid(a[1])))

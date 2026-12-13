@@ -12,7 +12,8 @@ def is_admin_media_command(m: Message) -> bool:
     """Admin yuborgan video: izohi /sponsor bilan boshlansa yoki zaxira kanaldan forward qilingan bo'lsa — bu dublyaj uchun EMAS."""
     if not (m.from_user and cfg.is_admin(m.from_user.id)):
         return False
-    if (m.caption or "").lstrip().lower().startswith("/sponsor"):
+    cap = (m.caption or "").lstrip().lower()
+    if cap.startswith("/sponsor") or cap.startswith("inbox "):      # inbox <papka> <qism>: fayl katalogga, dublyajga emas
         return True
     chat = getattr(getattr(m, "forward_origin", None), "chat", None)
     backup = runner.parse_chat_id(cfg.get("backup_channel_id"))

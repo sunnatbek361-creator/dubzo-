@@ -113,6 +113,8 @@ async def health():
         out["mem_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     except Exception:  # noqa: BLE001
         out["mem_mb"] = None
+    import shutil as _sh
+    out["ffmpeg"] = bool(_sh.which("ffmpeg") and _sh.which("ffprobe"))        # RAILPACK apt paketi o'rnatilganini ko'rsatadi
     try:
         out["queue"] = runner.queue.qsize()
     except Exception:  # noqa: BLE001

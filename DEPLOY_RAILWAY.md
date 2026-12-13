@@ -4,7 +4,7 @@
 
 ## 1. Tayyorgarlik
 1. Kodni GitHub repoga yuklang. `.env` ni YUKLAMANG (`.gitignore` ga qo'shing).
-2. Railway → **New Project → Deploy from GitHub repo**. `nixpacks.toml` ffmpeg'ni o'rnatadi va `python main.py` ni ishga tushiradi.
+2. Railway → **New Project → Deploy from GitHub repo**. `railway.json` (builder RAILPACK, healthcheck `/health`) va `railpack.json` (apt: ffmpeg) ffmpeg o'rnatadi; start: `python main.py`. Zaxira: Variables ga `RAILPACK_DEPLOY_APT_PACKAGES=ffmpeg`.
 3. **Volume** qo'shing (Settings → Volumes), mount yo'li `/data`. Railway diski aks holda har deployda tozalanadi (baza, personaj ovozlari, kesh yo'qoladi).
 
 ## 2. Variables (Railway → Variables)

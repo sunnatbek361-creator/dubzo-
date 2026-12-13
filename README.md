@@ -96,3 +96,10 @@ Bot ichidagi bitta jarayon: bot + API + mini app (PORT).
 Rasm hech qachon video bo'lmaydi; faqat ochiq, tokensiz, haqiqiy video fayl (imzo + Content-Type + ffprobe) yuklanadi.
 Statuslar: scanning → video_found → downloading → downloaded → uploaded(=`done`); image_found; waiting_source; failed.
 Hisobot: TEST_REPORT_V6_5.md.
+
+
+## v6.6
+- **Doimiy personajlar** (`characters.py`): har bir serial uchun character_id; yorliq (S1/S2) har qismda o'zgarsa ham F0+tembr profili bo'yicha o'sha personajga bog'lanadi; ovoz `c<id>` kaliti bilan saqlanadi. Admin: `/characters <serial>`, `/charvoice c<ID> REF`, `/charname`, `/charapprove`, `/charmerge`.
+- **inbox importi** (ONShort uchun ruxsatli muqobil): Telegramda admin videoni `inbox <papka> <qism>` caption bilan yuboradi (≤20 MB) yoki volume'dagi `inbox/<papka>/` ga qo'yadi; keyin `/import inbox://<papka> sid=<serial>`.
+- Statuslar: scanning, video_found, downloading, validating, downloaded, uploaded(=done), waiting_source, failed, image_found. SHA-256, davomiylik va takroriy fayllar `/importstatus` da.
+- Railway: `railway.json` (RAILPACK, /health), `railpack.json` (apt ffmpeg). Hisobot: TEST_REPORT_V6_6.md.

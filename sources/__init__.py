@@ -87,4 +87,4 @@ def supported(url: str) -> bool:
     return find_adapter(url) is not None
 
 
-from . import direct, onshort  # noqa: E402,F401  (adapterlarni ro'yxatga oladi)
+from . import direct, inbox, onshort  # noqa: E402,F401  (adapterlarni ro'yxatga oladi)

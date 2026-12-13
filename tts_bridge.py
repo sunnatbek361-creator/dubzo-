@@ -61,6 +61,43 @@ def build_report(lines, infos, plan, res, translator: str = "") -> str:
     return "\n".join(rows)
 
 
+def _character_aliases(scope, speakers, infos, spk_hz, timbres) -> dict:
+    """Serial doirasida (series:<id>) har bir yorliqni doimiy personajga bog'laydi. Xato bo'lsa dublyaj to'xtamaydi."""
+    if not scope.startswith("series:") or not scope[7:].isdigit():
+        return {}
+    try:
+        import statistics
+        import characters
+        dfs: dict[str, list] = {}
+        for sp, df in zip(speakers, timbres or []):
+            if df:
+                dfs.setdefault(sp, []).append(df)
+        prof = {sp: characters.Profile(info.gender, info.confidence, float(spk_hz.get(sp) or 0.0),
+                                       float(statistics.median(dfs[sp])) if dfs.get(sp) else 0.0, info.seconds)
+                for sp, info in infos.items()}
+        ids = characters.resolve(int(scope[7:]), prof)
+        return {sp: characters.key(cid) for sp, cid in ids.items()}
+    except Exception as e:  # noqa: BLE001
+        log.warning("personaj moslash ishlamadi (yorliqlar bilan davom): %s", type(e).__name__)
+        return {}
+
+
+def _sync_characters(scope, alias, plan):
+    if not alias:
+        return
+    try:
+        import characters
+        mgr = tts.get_manager()
+        for k, voice in plan.items():
+            if not (k.startswith("c") and k[1:].isdigit()):
+                continue
+            b = mgr.bindings.get(scope, k)
+            characters.sync_voice(int(k[1:]), voice.ref, b.gender if b else "neutral", b.confidence if b else 0.0,
+                                  bool(b and b.source == "admin"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("personaj ovozini yozib bo'lmadi: %s", type(e).__name__)
+
+
 def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None):
     """Qatorlar bo'yicha audio yo'llari ro'yxati (None = ovoz yo'q) yoki None (eski yo'l ishlatilsin)."""
     if not tts.engine_active(db):
@@ -81,6 +118,10 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
     infos = build_speaker_infos(speakers, genders, hints, speech_durs, timbres)
     for sp, info in infos.items():
         info.params = {"pitch": pitch_map.get(sp, "+0Hz")}
+    alias = _character_aliases(scope, speakers, infos, spk_hz, timbres)      # yorliq -> doimiy personaj kaliti (c<id>)
+    if alias:
+        lines = [tts.ScriptLine(l.index, l.text, alias.get(l.speaker, l.speaker), l.duration, l.params) for l in lines]
+        infos = {alias.get(sp, sp): info for sp, info in infos.items()}
 
     res = asyncio.run(mgr.synthesize_script(lines, infos, scope, Path(wd) / "tts", target))
     paths = [None] * len(texts)
@@ -93,6 +134,7 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
         db.set_setting("last_tts_report", LAST_REPORT["text"])
     except Exception:
         pass
+    _sync_characters(scope, alias, res.plan)
     log.info("TTS reja: %s | fallback=%d xato=%d/%d", {s: v.ref for s, v in res.plan.items()},
              res.fallbacks, res.failed, len(lines))
     for n in res.notes:

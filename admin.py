@@ -1197,6 +1197,30 @@ async def import_cmd(m: Message, command: CommandObject):
     await import_start(m, command.args)
 
 
+@router.message(F.caption.regexp(r"(?i)^\s*inbox\s+[A-Za-z0-9._-]+\s+\d+\s*$"), F.content_type.in_({"video", "document"}))
+async def inbox_upload(m: Message, bot: Bot):
+    """Admin yuborgan video: caption `inbox <papka> <qism>` -> inbox/<papka>/episode-NNN.mp4. Keyin: /import inbox://<papka> sid=<serial>.
+    Telegram Bot API cheklovi: bot 20 MB gacha faylni yuklab oladi; kattasi uchun volume'ga to'g'ridan-to'g'ri qo'ying."""
+    import re as _re
+    import sources.inbox as ib
+    mm = _re.match(r"(?i)^\s*inbox\s+([A-Za-z0-9._-]+)\s+(\d+)\s*$", m.caption or "")
+    name, n = mm.group(1), int(mm.group(2))
+    obj = m.video or m.document
+    if not obj or (m.document and not (m.document.mime_type or "").startswith("video/")):
+        return await m.answer("❌ Bu video fayl emas.")
+    if (obj.file_size or 0) > 20 * 1024 * 1024:
+        return await m.answer("❌ Telegram bot 20 MB dan katta faylni yuklab ololmaydi. Faylni Railway volume'dagi "
+                              f"<code>inbox/{html.escape(name)}/episode-{n:03d}.mp4</code> ga qo'ying.", parse_mode="HTML")
+    d = ib.root() / name
+    d.mkdir(parents=True, exist_ok=True)
+    dest = d / f"episode-{n:03d}.mp4"
+    try:
+        await bot.download(obj, destination=str(dest))
+    except Exception as e:  # noqa: BLE001
+        return await m.answer(f"❌ Yuklab bo'lmadi: {type(e).__name__}: {str(e)[:120]}")
+    await m.answer(f"✅ {n}-qism inbox/{html.escape(name)} ga saqlandi.\nKeyin: /import inbox://{html.escape(name)} sid=<serial>", parse_mode="HTML")
+
+
 @router.message(Command("importstatus"))
 async def importstatus_cmd(m: Message):
     import importer

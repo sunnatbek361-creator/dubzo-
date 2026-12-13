@@ -140,7 +140,8 @@ async def ensure_series(info: sources.SourceInfo, sid: int = 0) -> tuple[int, bo
 
 async def resolve(url: str) -> tuple[sources.Adapter, sources.SourceInfo]:
     try:
-        url = netsafe.check_url(url)
+        if not url.lower().startswith("inbox://"):          # inbox:// — mahalliy papka, tarmoq emas
+            url = netsafe.check_url(url)
     except netsafe.UnsafeURL as e:
         raise sources.SourceError(str(e))
     a = sources.find_adapter(url)
@@ -160,7 +161,8 @@ def adjust(info: sources.SourceInfo, mode: str, arg: str) -> None:
 
 
 def _sha1(path: str) -> str:
-    h = hashlib.sha1()
+    """Fayl SHA-256 (nomi tarixiy: baza ustuni `sha1`, lekin qiymat SHA-256)."""
+    h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
@@ -214,20 +216,25 @@ async def process_episode(bot, chat_id: int, user_id: int, adapter: sources.Adap
         free = shutil.disk_usage(work).free
         if free < 600 * 1024 * 1024:
             raise ValueError(f"diskda joy kam ({free // 1048576} MB). /disk, /compress")
-        await netsafe.download(url, str(dest), max_mb=MAX_VIDEO_MB)
+        if url.startswith("inbox://"):                       # admin bergan fayl (ruxsatli manba) — tarmoqdan yuklanmaydi
+            await asyncio.to_thread(_take_inbox, url, dest)
+        else:
+            await netsafe.download(url, str(dest), max_mb=MAX_VIDEO_MB)
         import webvideo
+        db.source_item_set(ssid, n, status="validating")
         _check_file_is_video(dest)                           # bo'sh/rasm/HTML fayl video sifatida qabul qilinmaydi
         info = await asyncio.to_thread(webvideo.probe, str(dest))
         if not info["duration"] or info["duration"] <= 0 or not info.get("vcodec"):
             raise ValueError("yuklangan fayl video emas yoki buzilgan (davomiylik/video oqimi yo'q)")
-        db.source_item_set(ssid, n, status="downloaded")
         if info["duration"] > MAX_DURATION_S:
             raise ValueError("video juda uzun (3 soatdan oshdi)")
+        db.source_item_set(ssid, n, status="downloaded", duration=float(info["duration"]))
         sha = await asyncio.to_thread(_sha1, str(dest))
         same = db.source_item_by_sha(sha, ssid, n)
         if same and not redo:
             dest.unlink(missing_ok=True)
-            db.source_item_set(ssid, n, sha1=sha, status="done", error=f"bir xil video allaqachon qayta ishlangan (qism {same['episode_number']})")
+            db.source_item_set(ssid, n, sha1=sha, status="done", dup_of=int(same["episode_number"]),
+                               error=f"takroriy fayl: qism {same['episode_number']} bilan bir xil (SHA-256) — qayta dublyaj qilinmadi")
             return "cached"
         started = time.time()
         db.source_item_set(ssid, n, sha1=sha, status="dubbing")
@@ -247,6 +254,19 @@ async def process_episode(bot, chat_id: int, user_id: int, adapter: sources.Adap
         db.source_item_set(ssid, n, status="failed", error=f"{type(e).__name__}: {str(e)[:200]}")
         dest.unlink(missing_ok=True)
         return "failed"
+
+
+def inbox_root() -> Path:
+    return Path(cfg.get("storage_dir")) / "inbox"
+
+
+def _take_inbox(url: str, dest: Path) -> None:
+    """inbox://<papka>/<fayl> -> ishchi fayl. Yo'l inbox ildizidan chiqib ketmasligi shart (path traversal himoyasi)."""
+    root = inbox_root().resolve()
+    src = (root / url[len("inbox://"):]).resolve()
+    if root not in src.parents or not src.is_file():
+        raise ValueError("inbox fayli topilmadi yoki ruxsat etilmagan yo'l")
+    shutil.copyfile(src, dest)
 
 
 def _check_file_is_video(path: Path) -> None:
@@ -334,7 +354,7 @@ def _ranges(nums: list[int]) -> str:
 # Ichki holat -> ko'rsatiladigan nom. Talab qilingan statuslar: scanning, image_found, video_found, downloading, downloaded,
 # uploaded (= ichki "done": dublyaj qilinib katalogga/kanalga tushgan), waiting_source, failed.
 STATUS_NAMES = {"pending": "navbatda", "scanning": "scanning (havolalar qidirilmoqda)", "image_found": "image_found (faqat rasm, video yo'q)",
-                "video_found": "video_found", "downloading": "downloading (yuklanmoqda)", "downloaded": "downloaded (yuklandi, tekshirildi)",
+                "video_found": "video_found", "validating": "validating (tekshirilmoqda)", "downloading": "downloading (yuklanmoqda)", "downloaded": "downloaded (yuklandi, tekshirildi)",
                 "dubbing": "dublyaj qilinmoqda", "done": "uploaded (tayyor)", "failed": "failed (xato)",
                 "waiting_source": "waiting_source (video manbasi kutilmoqda)"}
 
@@ -351,7 +371,7 @@ def status_text(source_id: str = "") -> str:
         for it in items:
             by.setdefault(it["status"], []).append(it["episode_number"])
         lines = [f"№{s['series_id']} {s['source_id']} — aniqlangan qismlar: {len(items)}"]
-        for st in ("done", "dubbing", "downloaded", "downloading", "video_found", "scanning", "pending", "image_found", "failed", "waiting_source"):
+        for st in ("done", "dubbing", "downloaded", "validating", "downloading", "video_found", "scanning", "pending", "image_found", "failed", "waiting_source"):
             if st in by:
                 lines.append(f"• {STATUS_NAMES[st]}: {len(by[st])} ta ({_ranges(by[st])})")
         groups: dict[str, list[int]] = {}
@@ -360,6 +380,12 @@ def status_text(source_id: str = "") -> str:
                 groups.setdefault(it["error"], []).append(it["episode_number"])
         for err, nums in list(groups.items())[:5]:
             lines.append(f"  ↳ {_ranges(nums)}: {err[:260]}")
+        durs = [f"{it['episode_number']}: {int(it['duration'] // 60)}:{int(it['duration'] % 60):02d}" for it in items if (it["duration"] or 0) > 0]
+        if durs:
+            lines.append("⏱ davomiylik (qism: m:ss) — " + ", ".join(durs[:60]) + (" …" if len(durs) > 60 else ""))
+        dups = [f"{it['episode_number']}={it['dup_of']}" for it in items if (it["dup_of"] or 0) > 0]
+        if dups:
+            lines.append("♻️ takroriy fayllar (qism=asl qism): " + ", ".join(dups))
         out.append("\n".join(lines))
     return "\n\n".join(out) or "Import tarixi yo'q."
 
