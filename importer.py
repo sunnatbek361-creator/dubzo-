@@ -127,14 +127,36 @@ async def ensure_series(info: sources.SourceInfo, sid: int = 0) -> tuple[int, bo
         genre = await textutil.translate(", ".join(info.genres), "uz") or ", ".join(info.genres)
     new = db.create_series(title_uz[:120], info.title[:120], genre[:120], max((e.number for e in info.episodes), default=0),
                            category="", desc_uz=desc_uz[:1500], desc_ru=info.description[:1500])
-    if info.poster_url:
+    pending: list[str] = []
+    if title_uz == info.title:
+        pending.append("nom tarjima qilinmadi")
+    if not info.description:
+        pending.append("tavsif topilmadi")
+    elif not desc_uz or desc_uz == info.description:
+        pending.append("tavsif tarjima qilinmadi")
+    if not info.poster_url:
+        pending.append("poster topilmadi")
+    else:
         try:
+            from sources.medialinks import sniff
             dest = Path(cfg.get("storage_dir")) / "posters" / f"s{new}.jpg"
             dest.parent.mkdir(parents=True, exist_ok=True)
             await netsafe.download(info.poster_url, str(dest), max_mb=8, video=False)
+            with open(dest, "rb") as f:
+                kind = sniff(f.read(64))
+            if kind != "image":                      # rasm emas (HTML/boshqa) — poster sifatida BOG'LANMAYDI
+                dest.unlink(missing_ok=True)
+                raise ValueError(f"fayl rasm emas ({kind})")
             db.update_series(new, poster=str(dest))
         except Exception as e:  # noqa: BLE001
             warns.append(f"poster yuklanmadi: {str(e)[:100]}")
+            pending.append("poster yuklanmadi")
+    try:
+        db.set_series_meta(new, "metadata_pending" if pending else "ok", "; ".join(pending))
+    except Exception:  # noqa: BLE001
+        pass
+    if pending:
+        warns.append("metadata_pending: " + "; ".join(pending))
     return new, True, warns
 
 

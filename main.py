@@ -622,6 +622,13 @@ async def worker(bot: Bot, n: int = 0):
                     pipeline.dub, src, out, job.target, job.mode, str(Path(tmp) / "w"), on_stage=on_stage,
                     voice_scope=(f"series:{job.series_id}" if job.series_id else ""),
                 )
+            if job.mode != "raw" and cfg.get("qc_enabled") != "0":
+                import qc                    # sifat nazorati: sifatsiz natija katalogga qo'yilmaydi (faststart store_episode'da ta'minlanadi)
+                rep = await asyncio.to_thread(qc.check, src, out, require_faststart=False)
+                jobs.tracker.stage(tkey, "qc")
+                if not rep.ok:
+                    raise qc.QualityFailure(rep.text())
+                logging.info("QC OK: %s", rep.metrics)
             if job.series_id:
                 await library.store_episode(bot, out, job)
                 rep = tts_bridge.read_report(Path(tmp) / "w") if job.mode != "raw" else ""

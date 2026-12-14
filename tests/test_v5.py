@@ -105,14 +105,16 @@ class AccountsAndTransportTests(unittest.TestCase):
             e[f"VOICELAB_API_KEY_{i}"] = f"vl_{i:02d}_aaaaaaaaaa"
             e[f"GAPI_API_TOKEN_{i}"] = f"gp_{i:02d}_aaaaaaaaaa"
         env = Env(env=e)
-        self.assertEqual(len(load_elevenlabs_accounts(env)), 10)
-        self.assertEqual(len(load_voicelab_accounts(env)), 10)
-        self.assertEqual(len(load_gapi_accounts(env)), 10)
+        self.assertEqual(len(load_elevenlabs_accounts(env)), 13)      # 10 dan ko'p kalit ham ishlaydi (sun'iy limit yo'q)
+        self.assertEqual(len(load_voicelab_accounts(env)), 13)
+        self.assertEqual(len(load_gapi_accounts(env)), 13)
 
     def test_keystore_accepts_10(self):
         from tts import keystore
         self.assertIn("VOICELAB_API_KEY_10", keystore.ALLOWED)
-        self.assertNotIn("VOICELAB_API_KEY_11", keystore.ALLOWED)
+        self.assertIn("VOICELAB_API_KEY_11", keystore.ALLOWED)         # 10 dan keyingisi ham qabul qilinadi
+        self.assertIn("GAPI_API_TOKEN_40", keystore.ALLOWED)
+        self.assertGreaterEqual(keystore.MAX_ACC, 50)
 
     def test_form_is_multipart(self):
         try:

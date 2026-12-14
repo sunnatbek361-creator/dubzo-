@@ -103,3 +103,6 @@ Hisobot: TEST_REPORT_V6_5.md.
 - **inbox importi** (ONShort uchun ruxsatli muqobil): Telegramda admin videoni `inbox <papka> <qism>` caption bilan yuboradi (≤20 MB) yoki volume'dagi `inbox/<papka>/` ga qo'yadi; keyin `/import inbox://<papka> sid=<serial>`.
 - Statuslar: scanning, video_found, downloading, validating, downloaded, uploaded(=done), waiting_source, failed, image_found. SHA-256, davomiylik va takroriy fayllar `/importstatus` da.
 - Railway: `railway.json` (RAILPACK, /health), `railpack.json` (apt ffmpeg). Hisobot: TEST_REPORT_V6_6.md.
+
+## v6.7 (qisqa)
+Video qabul qilish (`/project`, `/intake`, `/epset`), avtomatik sifat nazorati (`qc.py`, `quality_review`), personaj ovoz izi/qulf/ajratish/tarix, provayder registry+router (`/providers`…), sponsor skip vaqti (`/sponsorskip`, `/set sponsor_skip_after`), OnShort `metadata_pending`, kalit limiti olib tashlandi. Hujjatlar: `TEST_REPORT_V6_7.md`, `API_PROVIDER_GUIDE.md`, `CHARACTER_VOICE_GUIDE.md`, `CHANGED_FILES_V6_7.md`. Qilinmagan narsalar (PostgreSQL, Redis, neyron diarization…) — TEST_REPORT_V6_7.md oxirida.

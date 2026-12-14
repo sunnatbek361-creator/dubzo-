@@ -15,6 +15,12 @@ def is_admin_media_command(m: Message) -> bool:
     cap = (m.caption or "").lstrip().lower()
     if cap.startswith("/sponsor") or cap.startswith("inbox "):      # inbox <papka> <qism>: fayl katalogga, dublyajga emas
         return True
+    try:
+        import intake
+        if intake.get_project(m.from_user.id):                 # /project faol: video loyihaga qabul qilinadi, dublyajga emas
+            return True
+    except Exception:  # noqa: BLE001
+        pass
     chat = getattr(getattr(m, "forward_origin", None), "chat", None)
     backup = runner.parse_chat_id(cfg.get("backup_channel_id"))
     return bool(chat) and backup is not None and chat.id == backup

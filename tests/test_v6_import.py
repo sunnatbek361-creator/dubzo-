@@ -304,7 +304,7 @@ os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"; os.environ[
 import db, importer, netsafe, sources, textutil
 async def tr(text, target): return "UZ:" + text
 textutil.translate = tr
-async def dl(url, dest, **kw): open(dest, "wb").write(b"img")
+async def dl(url, dest, **kw): open(dest, "wb").write(b"\x89PNG\r\n\x1a\n" + b"0" * 40)
 netsafe.download = dl
 info = sources.SourceInfo(adapter="onshort", url="u", source_id="onshort:q", title="Wasteland", description="Desc",
                           poster_url="https://onshort.net/p.jpg", genres=["Action"], episodes=[sources.EpisodeRef(1)])

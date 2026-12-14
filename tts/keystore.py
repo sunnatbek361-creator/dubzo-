@@ -6,11 +6,21 @@ BotFather'da tokenni yangilash va kalitlarni vaqti-vaqti bilan almashtirish tavs
 """
 from __future__ import annotations
 
+import os
 import re
 
 from .redact import register
 
-MAX_ACC = 10
+def _max_acc() -> int:
+    """Har bir xizmat uchun kalit raqami yuqori chegarasi. Kod ichida 5/10 kabi qattiq limit YO'Q:
+    standart 100, MAX_KEYS_PER_SERVICE muhit o'zgaruvchisi bilan oshiriladi (faqat nomlar jadvali hajmini cheklaydi)."""
+    try:
+        return max(5, min(int(os.environ.get("MAX_KEYS_PER_SERVICE", "100")), 1000))
+    except ValueError:
+        return 100
+
+
+MAX_ACC = _max_acc()
 PREFIX = "sec_"
 FIXED = ["GROQ_API_KEY", "GEMINI_API_KEY_1", "GEMINI_API_KEY_2"]
 FAMILIES = {"gapi": "GAPI_API_TOKEN_{n}", "voicelab": "VOICELAB_API_KEY_{n}", "elevenlabs": "ELEVENLABS_API_KEY_{n}",
@@ -101,8 +111,8 @@ def status(db, environ: dict) -> list[tuple[str, str]]:
     rows = []
     for name in allowed_names():
         src = "bot" if from_db(db, name) else ("env" if environ.get(name) else "—")
-        m = re.search(r"_(\d)$", name)
-        if src != "—" or name in FIXED or (m and m.group(1) in "12345"):
+        m = re.search(r"_(\d+)$", name)
+        if src != "—" or name in FIXED or (m and int(m.group(1)) <= 5):
             rows.append((name, src))
     return rows
 

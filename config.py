@@ -43,6 +43,8 @@ DEFAULTS = {
     "el_clone": "1",              # 1 = personaj ovozini klonlash, 0 = faqat tayyor ovozlar (cast)
     "el_voices_male": "", "el_voices_female": "",   # ElevenLabs voice_id lar (vergul bilan): personajlar ovozi
     "max_upload_mb": "3000",
+    "qc_enabled": "1",           # 1 = tayyor dublyaj/tarjima avtomatik sifat nazoratidan o'tadi (qc.py); 0 = o'chiq
+    "sponsor_skip_after": "5",   # sponsor videoni necha soniyadan keyin o'tkazib yuborish mumkin (0-120); yangi sponsor slotlari uchun
     "gate_on": "0", "gate_channel": "", "gate_methods": "pay,sub,ad",   # ko'rish eshigi: Premium | kanalga obuna | reklama
     "backup_enabled": "1",     # 0 = zaxira kanalga yuborish o'chiq
     "backup_protect": "0",        # 1 = zaxira kanaldagi videolar ko'chirib/forward qilib bo'lmaydi (qayta indekslashga xalaqit beradi)
@@ -61,7 +63,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review"}
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 
 
@@ -291,8 +293,12 @@ def clean_setting(key: str, value: str) -> str:
         return str(f)
     if k == "bg_method" and v.lower() not in ("keep", "vocalcut"):
         raise ValueError("bg_method: keep | vocalcut")
-    if k in ("gate_on", "store_compress") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
+    if k in ("gate_on", "store_compress", "qc_enabled") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
         raise ValueError(f"{k}: 0 yoki 1")
+    if k == "sponsor_skip_after":
+        if not v.isdigit() or not 0 <= int(v) <= 120:
+            raise ValueError("sponsor_skip_after: 0 dan 120 gacha butun son (soniya)")
+        return v
     if k == "gate_methods" and not set(x.strip() for x in v.lower().split(",")) <= {"pay", "sub", "ad"}:
         raise ValueError("gate_methods: pay,sub,ad dan (vergul bilan)")
     if k == "gate_channel":

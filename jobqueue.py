@@ -138,7 +138,7 @@ class JobQueue:
             logging.warning("job %s qayta uriniladi (%s/%s) %ss dan keyin: %s", jid, row["attempts"], retries + 1, delay, err[:120])
             asyncio.get_running_loop().call_later(delay, lambda: asyncio.ensure_future(self._requeue(jid, row["priority"])))
             return
-        status = "cancelled" if row["status"] == "cancelled" else "failed"
+        status = "cancelled" if row["status"] == "cancelled" else ("quality_review" if "QualityFailure" in (err or "") else "failed")
         db._x("UPDATE dub_jobs SET status=?, error=?, stages=?, finished=? WHERE id=?", (status, (err or row["error"] or "")[:300], st, now, jid), "rowcount")
         self._jobs.pop(jid, None)
 

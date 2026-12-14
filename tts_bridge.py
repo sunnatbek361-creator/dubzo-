@@ -61,7 +61,7 @@ def build_report(lines, infos, plan, res, translator: str = "") -> str:
     return "\n".join(rows)
 
 
-def _character_aliases(scope, speakers, infos, spk_hz, timbres) -> dict:
+def _character_aliases(scope, speakers, infos, spk_hz, timbres, embeds=None, durs=None, episode=0) -> dict:
     """Serial doirasida (series:<id>) har bir yorliqni doimiy personajga bog'laydi. Xato bo'lsa dublyaj to'xtamaydi."""
     if not scope.startswith("series:") or not scope[7:].isdigit():
         return {}
@@ -72,10 +72,17 @@ def _character_aliases(scope, speakers, infos, spk_hz, timbres) -> dict:
         for sp, df in zip(speakers, timbres or []):
             if df:
                 dfs.setdefault(sp, []).append(df)
+        embs: dict[str, tuple[list, list]] = {}
+        for i, (sp, em) in enumerate(zip(speakers, embeds or [])):
+            if em is not None:
+                embs.setdefault(sp, ([], []))[0].append(em)
+                embs[sp][1].append((durs[i] if durs and i < len(durs) else 1.0))
+        import speaker_embed
         prof = {sp: characters.Profile(info.gender, info.confidence, float(spk_hz.get(sp) or 0.0),
-                                       float(statistics.median(dfs[sp])) if dfs.get(sp) else 0.0, info.seconds)
+                                       float(statistics.median(dfs[sp])) if dfs.get(sp) else 0.0, info.seconds,
+                                       speaker_embed.aggregate(*embs[sp]) if sp in embs else None)
                 for sp, info in infos.items()}
-        ids = characters.resolve(int(scope[7:]), prof)
+        ids = characters.resolve(int(scope[7:]), prof, episode)
         return {sp: characters.key(cid) for sp, cid in ids.items()}
     except Exception as e:  # noqa: BLE001
         log.warning("personaj moslash ishlamadi (yorliqlar bilan davom): %s", type(e).__name__)
@@ -98,7 +105,7 @@ def _sync_characters(scope, alias, plan):
         log.warning("personaj ovozini yozib bo'lmadi: %s", type(e).__name__)
 
 
-def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None):
+def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None, embeds=None, episode=0):
     """Qatorlar bo'yicha audio yo'llari ro'yxati (None = ovoz yo'q) yoki None (eski yo'l ishlatilsin)."""
     if not tts.engine_active(db):
         _write_report(wd, "🔊 Ovoz: eski TTS yo'li (ElevenLabs/Edge) — yangi provayderlar sozlanmagan yoki TTS_ENGINE=legacy")
@@ -118,7 +125,7 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
     infos = build_speaker_infos(speakers, genders, hints, speech_durs, timbres)
     for sp, info in infos.items():
         info.params = {"pitch": pitch_map.get(sp, "+0Hz")}
-    alias = _character_aliases(scope, speakers, infos, spk_hz, timbres)      # yorliq -> doimiy personaj kaliti (c<id>)
+    alias = _character_aliases(scope, speakers, infos, spk_hz, timbres, embeds, speech_durs, episode)      # yorliq -> doimiy personaj kaliti (c<id>)
     if alias:
         lines = [tts.ScriptLine(l.index, l.text, alias.get(l.speaker, l.speaker), l.duration, l.params) for l in lines]
         infos = {alias.get(sp, sp): info for sp, info in infos.items()}

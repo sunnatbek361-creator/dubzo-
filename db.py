@@ -62,6 +62,8 @@ _MIGRATIONS = (
     "ALTER TABLE series ADD COLUMN poster_fid TEXT DEFAULT ''",
     "ALTER TABLE series ADD COLUMN meta_sig TEXT DEFAULT ''",
     "ALTER TABLE episodes ADD COLUMN premium_only INTEGER DEFAULT 0",
+    "ALTER TABLE series ADD COLUMN meta_status TEXT DEFAULT ''",
+    "ALTER TABLE series ADD COLUMN meta_note TEXT DEFAULT ''",
 )
 
 
@@ -169,6 +171,11 @@ def create_series(title_uz, title_ru, genre, total, category="", desc_uz="", des
         "INSERT INTO series(title_uz,title_ru,genre,category,desc_uz,desc_ru,poster,total_eps,created) VALUES(?,?,?,?,?,?,?,?,?)",
         (title_uz, title_ru, genre, category, desc_uz, desc_ru, poster, total, int(time.time())),
     )
+
+
+def set_series_meta(sid: int, status: str, note: str = "") -> None:
+    """Metadata holati: 'ok' | 'metadata_pending' (nom/tavsif/poster to'liq emas — noto'g'ri narsa bog'lanmaydi, admin keyin to'ldiradi)."""
+    _x("UPDATE series SET meta_status=?, meta_note=? WHERE id=?", (status, note[:300], sid))
 
 
 def update_series(

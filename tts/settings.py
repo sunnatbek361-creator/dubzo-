@@ -7,7 +7,7 @@ from typing import Callable
 
 from .redact import Secret
 
-MAX_EL_ACCOUNTS = 10  # *_API_KEY_1 ... _10 (har bir xizmat uchun)
+from .keystore import MAX_ACC as MAX_EL_ACCOUNTS  # *_API_KEY_1 ... _N (standart 100; MAX_KEYS_PER_SERVICE bilan o'zgaradi)
 
 
 class Env:

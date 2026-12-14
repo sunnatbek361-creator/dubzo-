@@ -238,12 +238,13 @@ async def cmd_characters(m: Message, command: CommandObject):
     out = [f"🎭 Serial {a}: {len(rows)} personaj"]
     for r in rows[:40]:
         v = f"{r['voice_provider']}:{r['voice_id']}" if r["voice_id"] else "ovoz hali tanlanmagan"
-        flag = (" ✅admin" if r["approved_by_admin"] else "") + (" ⚠️tasdiq kerak" if r["needs_review"] else "")
+        flag = ((" ✅admin" if r["approved_by_admin"] else "") + (" 🔒" if r.get("admin_locked") else "")
+                + (" ⚠️tasdiq kerak" if r["needs_review"] else "") + (" ❔speaker_uncertain" if r.get("speaker_uncertain") else ""))
         out.append(f"c{r['character_id']} · {html.escape(r['character_name'])} · {r['voice_gender']} · "
                    f"F0≈{r['f0']:.0f} · {html.escape(v)}{flag}")
         if r["note"] and r["needs_review"]:
             out.append("   ↳ " + html.escape(r["note"]))
-    out.append("\n/charvoice c<ID> REF · /charname c<ID> NOM · /charapprove c<ID> · /charmerge c<ID> c<ID>")
+    out.append("\n/charvoice c<ID> REF · /charname c<ID> NOM · /charapprove c<ID> · /charmerge c<ID> c<ID> · /charlock c<ID> [off] · /charsplit c<ID> · /charhist c<ID>")
     await m.answer("\n".join(out), parse_mode="HTML")
 
 
@@ -292,3 +293,129 @@ async def cmd_charmerge(m: Message, command: CommandObject):
     if len(a) != 2 or not _cid(a[0]) or not _cid(a[1]):
         return await m.answer("/charmerge c<MANBA> c<MAQSAD> — bir personaj ikkiga bo'lingan bo'lsa birlashtiradi")
     await m.answer("✅ " + characters.merge(_cid(a[0]), _cid(a[1])))
+
+
+@router.message(Command("charlock"))
+async def cmd_charlock(m: Message, command: CommandObject):
+    import characters
+    a = (command.args or "").split()
+    cid = _cid(a[0]) if a else None
+    if not cid or not characters.lock(cid, not (len(a) > 1 and a[1].lower() == "off")):
+        return await m.answer("/charlock c<ID> [off] — personaj profili va ovozini qulflash")
+    await m.answer("🔒 Qulflandi." if not (len(a) > 1 and a[1].lower() == "off") else "🔓 Qulf ochildi.")
+
+
+@router.message(Command("charsplit"))
+async def cmd_charsplit(m: Message, command: CommandObject):
+    import characters
+    cid = _cid((command.args or "").strip())
+    await m.answer(characters.split(cid) if cid else "/charsplit c<ID> — noto'g'ri birlashgan personajni ajratish")
+
+
+@router.message(Command("charhist"))
+async def cmd_charhist(m: Message, command: CommandObject):
+    import characters
+    cid = _cid((command.args or "").strip())
+    if not cid or not characters.get(cid):
+        return await m.answer("/charhist c<ID>")
+    h = characters.history(cid)
+    out = [f"c{cid}: {len(h['appearances'])} ta ko'rinish, {len(h['voices'])} ta ovoz o'zgarishi"]
+    for a in h["appearances"][-10:]:
+        out.append(f"  {a['episode'] or '?'}-qism {a['label']} · {a['seconds']:.0f}s · {a['how']}")
+    for v in h["voices"][-5:]:
+        out.append(f"  🎙 {html.escape(v['voice_provider'])}:{html.escape(v['voice_id'])} ({v['changed_by']}, {v['reason']})")
+    await m.answer("\n".join(out), parse_mode="HTML")
+
+
+# ---------- v6.7: provayder registry + router (yangi provayderlar uchun) ----------
+@router.message(Command("providers"))
+async def cmd_providers(m: Message):
+    import providers
+    await m.answer(providers.report()[:3900])
+
+
+@router.message(Command("provadd"))
+async def cmd_provadd(m: Message, command: CommandObject):
+    import providers
+    a = (command.args or "").split()
+    if len(a) < 2:
+        return await m.answer("/provadd <tur> <nom> [https-endpoint] [priority] [kvota/kun] [rate/min] [parallel]\nTur: " + " | ".join(providers.KINDS)
+                              + "\nKalit: /provkey <nom> <KALIT> (xabar o'chiriladi). Kalit soniga limit yo'q.")
+    try:
+        ep = a[2] if len(a) > 2 and a[2].startswith("http") else ""
+        nums = [x for x in a[2:] if not x.startswith("http")]
+        nums = [int(x) for x in nums]
+        providers.add_provider(a[0], a[1], ep, *nums[:4])
+    except (ValueError, TypeError) as e:
+        return await m.answer(f"❌ {e}")
+    await m.answer("✅ Provayder qo'shildi. Kalit: /provkey " + html.escape(a[1].lower()) + " <KALIT>")
+
+
+@router.message(Command("provkey"))
+async def cmd_provkey(m: Message, command: CommandObject):
+    import providers
+    a = (command.args or "").split()
+    try:
+        if len(a) < 2:
+            raise ValueError("/provkey <provayder> <KALIT> [yorliq]")
+        kid = providers.add_key(a[0], a[1], a[2] if len(a) > 2 else "")
+        reply = f"✅ Kalit #{kid} shifrlab saqlandi (qiymat ko'rsatilmaydi)."
+    except Exception as e:  # noqa: BLE001
+        reply = f"❌ {type(e).__name__}: {str(e)[:120]}".replace(a[1] if len(a) > 1 else "\0", "***")
+    await _secret_cmd(m, reply)
+
+
+def _prov_toggle(on: bool):
+    async def h(m: Message, command: CommandObject):
+        import providers
+        n = (command.args or "").strip()
+        try:
+            if n.isdigit():
+                ok = providers.key_enabled(int(n), on)
+                return await m.answer("✅" if ok else "❌ kalit topilmadi")
+            providers.set_enabled(n, on)
+            await m.answer("✅ Yoqildi." if on else "⏸ Vaqtincha o'chirildi.")
+        except ValueError as e:
+            await m.answer(f"❌ {e}   (/provon <nom> yoki kalit uchun /provon <kalit_id>)")
+    return h
+
+
+router.message.register(_prov_toggle(True), Command("provon"))
+router.message.register(_prov_toggle(False), Command("provoff"))
+
+
+@router.message(Command("provprio"))
+async def cmd_provprio(m: Message, command: CommandObject):
+    import providers
+    a = (command.args or "").split()
+    try:
+        providers.set_priority(a[0], int(a[1]))
+        await m.answer("✅ Priority o'zgardi (kichik raqam = birinchi).")
+    except (ValueError, IndexError):
+        await m.answer("/provprio <nom> <son>")
+
+
+@router.message(Command("provdel"))
+async def cmd_provdel(m: Message, command: CommandObject):
+    import providers
+    try:
+        providers.delete_provider((command.args or "").strip())
+        await m.answer("🗑 O'chirildi (kalitlari ham).")
+    except ValueError as e:
+        await m.answer(f"❌ {e}")
+
+
+@router.message(Command("provtest"))
+async def cmd_provtest(m: Message, command: CommandObject):
+    """Endpoint ochiqligini tekshiradi: bitta GET, SSRF himoyali, KALITSIZ (redirect orqali kalit sizib chiqmasligi uchun).
+    Kalitning yaroqliligi haqiqiy chaqiruvda (router) aniqlanadi: 401/403 -> kalit avtomatik o'chiriladi."""
+    import netsafe
+    import providers
+    try:
+        p = providers._prov((command.args or "").strip())  # noqa: SLF001
+        if not p["endpoint"]:
+            return await m.answer("Endpoint kiritilmagan.")
+        url, body, ctype = await netsafe.fetch(p["endpoint"], max_bytes=20000, timeout=10, accept_prefix=("",))
+        await m.answer(f"✅ Endpoint javob berdi ({ctype or '?'}, {len(body)} bayt). Kalitsiz tekshirildi.")
+    except Exception as e:  # noqa: BLE001
+        await m.answer(f"❌ {type(e).__name__}: {str(e)[:100]}")

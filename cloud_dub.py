@@ -1031,6 +1031,28 @@ FIT_OVERRUN = 0.30       # slotdan oshish mumkin bo'lgan vaqt (soniya): keyingi 
 
 
 def fit_clip(mp3: Path | None, speech_dur: float, max_slot: float, wd: Path, i: int) -> Path:
+    """Chidamli o'ram: bitta buzuq TTS fayli butun dublyaj ishini yiqitmasin.
+    Tartib: asosiy moslashtirish -> (xato bo'lsa) oddiy WAV ga o'tkazib slotga kesish -> (u ham xato bo'lsa) qisqa jimlik."""
+    out = wd / f"clip_{i}.wav"
+    try:
+        res = _fit_clip_impl(mp3, speech_dur, max_slot, wd, i)
+        if res.exists() and res.stat().st_size > 44:
+            return res
+        raise RuntimeError("fit_clip bo'sh natija berdi")
+    except Exception as e:  # noqa: BLE001 (subprocess xatosi, buzuq fayl, ffmpeg filtri yo'q va h.k.)
+        logging.warning("fit_clip(%s) xato, oddiy rejimga o'tildi: %s", i, type(e).__name__)
+    try:
+        if mp3 is not None and mp3.exists() and mp3.stat().st_size > 0:
+            run(["ffmpeg", "-y", "-i", str(mp3), "-ar", str(SR), "-ac", "1", "-t", f"{max(max_slot, 0.25):.3f}", str(out)])
+            if out.exists() and out.stat().st_size > 44:
+                return out
+    except Exception as e:  # noqa: BLE001
+        logging.warning("fit_clip(%s) oddiy rejim ham xato: %s", i, type(e).__name__)
+    _write_silence_wav(out, 0.12)
+    return out
+
+
+def _fit_clip_impl(mp3: Path | None, speech_dur: float, max_slot: float, wd: Path, i: int) -> Path:
     """TTS bosh/oxiridagi jimlikni kesib, faqat slotdan oshganda tezlashtiradi."""
     out = wd / f"clip_{i}.wav"
     if mp3 is None or not mp3.exists() or mp3.stat().st_size == 0:
@@ -1297,6 +1319,7 @@ def dub(
 
     hints: list[tuple[str | None, float | None, bool, float]] = []
     timbres: list[float | None] = []
+    embeds: list = []
     speech_durs: list[float] = []
     max_slots: list[float] = []
     budgets: list[float] = []
@@ -1307,6 +1330,11 @@ def dub(
             timbres.append(formant_dispersion(pcm, s, e))
         except Exception:  # noqa: BLE001
             timbres.append(None)
+        try:
+            import speaker_embed
+            embeds.append(speaker_embed.embed(pcm, s, e))
+        except Exception:  # noqa: BLE001
+            embeds.append(None)
         speech_durs.append(max(e - s, 0.35))
         nxt = segments[i + 1][0] if i + 1 < len(segments) else max(e + 1.5, total_s)
         max_slots.append(max(nxt - s - 0.03, 0.30))
@@ -1319,6 +1347,14 @@ def dub(
         [t for _, _, t in segments], target, speech_durs, hints=hints, budgets=budgets,
     )
     texts = shorten_long_lines(texts, budgets, target)
+    try:                                           # v6.7: bo'sh/qilinmagan/takroriy tarjimani tayyor deb belgilamaslik
+        if cfg.get("qc_enabled") != "0":
+            import qc
+            _rep = qc.check_translation([t for _, _, t in segments], texts)
+            if not _rep.ok:
+                raise qc.QualityFailure("Tarjima sifati: " + _rep.text())
+    except ImportError:
+        pass
     genders, speakers, spk_hz = assign_speakers(hints, llm_genders, llm_speakers)
     genders, speakers, spk_hz = _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_genders,
                                                     speech_durs, on_stage)
@@ -1331,7 +1367,7 @@ def dub(
     try:
         import tts_bridge
         mp3s = tts_bridge.synthesize(texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
-                                     target=target, wd=wd, scope=voice_scope, timbres=timbres)
+                                     target=target, wd=wd, scope=voice_scope, timbres=timbres, embeds=embeds)
     except Exception:
         logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
         mp3s = None

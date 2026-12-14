@@ -1221,6 +1221,87 @@ async def inbox_upload(m: Message, bot: Bot):
     await m.answer(f"✅ {n}-qism inbox/{html.escape(name)} ga saqlandi.\nKeyin: /import inbox://{html.escape(name)} sid=<serial>", parse_mode="HTML")
 
 
+class _IntakeActive(Filter):
+    """Admin `/project <papka>` ni tanlagan bo'lsa, izohsiz yuborilgan videolar dublyajga emas, shu loyihaga qabul qilinadi."""
+
+    async def __call__(self, m: Message) -> bool:
+        import intake
+        return bool(m.from_user) and bool(intake.get_project(m.from_user.id))
+
+
+@router.message(Command("project"))
+async def project_cmd(m: Message, command: CommandObject):
+    import intake
+    import sources.inbox as ib
+    a = (command.args or "").strip()
+    if not a:
+        cur = intake.get_project(m.from_user.id)
+        return await m.answer(f"Faol loyiha: <b>{html.escape(cur) if cur else 'yoq'}</b>\n/project <papka> — shu loyihaga video qabul qilish\n"
+                              "/project off — o'chirish (videolar yana dublyajga ketadi)\n/intake — yuborilgan videolar", parse_mode="HTML")
+    if a.lower() == "off":
+        intake.set_project(m.from_user.id, "")
+        return await m.answer("Loyiha o'chirildi. Videolar oddiy dublyajga ketadi.")
+    try:
+        name = ib.folder_of("inbox://" + a)
+    except Exception as e:  # noqa: BLE001
+        return await m.answer(f"❌ {e}")
+    intake.set_project(m.from_user.id, name)
+    await m.answer(f"✅ Faol loyiha: <b>{html.escape(name)}</b>. Endi videolarni (bittadan yoki ketma-ket ko'p) yuboring; "
+                   "qism raqami fayl nomi/izohdan aniqlanadi (Episode 1, EP02, S01E03, 3-qism, 04, Part 5). "
+                   "Aniqlanmasa ❓ belgilanadi — /epset bilan tasdiqlang. Keyin: /import inbox://" + html.escape(name) + " sid=<serial>",
+                   parse_mode="HTML")
+
+
+@router.message(Command("intake"))
+async def intake_cmd(m: Message, command: CommandObject):
+    import intake
+    a = (command.args or "").strip() or intake.get_project(m.from_user.id)
+    await m.answer(intake.report(a))
+
+
+@router.message(Command("epset"))
+async def epset_cmd(m: Message, command: CommandObject):
+    import intake
+    import sources.inbox as ib
+    t = (command.args or "").split()
+    if len(t) < 2 or not t[0].isdigit() or not t[1].isdigit():
+        return await m.answer("Foydalanish: /epset <id> <qism>  (id — /intake dagi #raqam)")
+    await m.answer(intake.confirm(int(t[0]), int(t[1]), ib.root()))
+
+
+@router.message(_IntakeActive(), ~F.caption.regexp(r"(?i)^\s*(/sponsor|inbox\s)"), F.content_type.in_({"video", "document"}))
+async def intake_upload(m: Message, bot: Bot):
+    import asyncio
+    import tempfile
+    import intake
+    import sources.inbox as ib
+    obj = m.video or m.document
+    if not obj or (m.document and not (m.document.mime_type or "").startswith("video/")):
+        return
+    if (obj.file_size or 0) > 20 * 1024 * 1024:
+        return await m.answer("❌ Telegram bot 20 MB dan katta faylni yuklab ololmaydi. Faylni volume'dagi "
+                              "<code>inbox/&lt;papka&gt;/episode-NNN.mp4</code> ga qo'ying.", parse_mode="HTML")
+    project = intake.get_project(m.from_user.id)
+    fname = getattr(obj, "file_name", "") or ""
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+        tmp = tf.name
+    try:
+        await bot.download(obj, destination=tmp)
+        r = await asyncio.to_thread(intake.ingest, tmp, project=project, filename=fname, caption=m.caption or "",
+                                    video_id=getattr(obj, "file_unique_id", "") or "", root=ib.root())
+    except Exception as e:  # noqa: BLE001
+        return await m.answer(f"❌ Qabul qilinmadi: {type(e).__name__}: {str(e)[:120]}")
+    st = r["status"]
+    if st == "stored":
+        await m.answer(f"✅ #{r['id']} {r['episode']}-qism saqlandi ({int(r['duration'])}s). {r['note']}")
+    elif st == "episode_unconfirmed":
+        await m.answer(f"❓ #{r['id']} saqlandi, lekin qism raqami aniqlanmadi ({int(r['duration'])}s). Tasdiqlang: /epset {r['id']} <qism>")
+    elif st == "duplicate":
+        await m.answer(f"♻️ Takroriy: {r['note']}. Qayta saqlanmadi.")
+    else:
+        await m.answer(f"❌ Video emas yoki buzilgan: {r['note']}")
+
+
 @router.message(Command("importstatus"))
 async def importstatus_cmd(m: Message):
     import importer
@@ -1286,7 +1367,7 @@ def _jq():
 async def jobs_cmd(m: Message, command: CommandObject):
     """Dublyaj navbati (DBda saqlanadi): /jobs [queued|running|failed|done|all]"""
     arg = (command.args or "").strip().lower()
-    sts = None if arg == "all" else ([arg] if arg in ("queued", "running", "failed", "done", "cancelled", "held") else ["queued", "running", "held", "failed"])
+    sts = None if arg == "all" else ([arg] if arg in ("queued", "running", "failed", "done", "cancelled", "held", "quality_review") else ["queued", "running", "held", "failed", "quality_review"])
     rows = _jq().list(25, sts)
     head = f"📋 Navbat {'⏸ PAUZADA' if _jq().paused() else '▶️ ishlayapti'} · parallel: {cfg.get('dub_workers') or 3}"
     if not rows:
@@ -1355,6 +1436,20 @@ async def perf_cmd(m: Message):
     if "total" in p["stages"]:
         lines.append(f"JAMI o'rtacha: {p['stages']['total']['avg']}s")
     await m.answer("\n".join(lines))
+
+
+@router.message(Command("sponsorskip"))
+async def sponsorskip_cmd(m: Message, command: CommandObject):
+    """/sponsorskip <soniya> [sponsor_id] — sponsorni necha soniyadan keyin o'tkazish mumkin. Asosiy videoga tegmaydi."""
+    import sponsor
+    a = (command.args or "").split()
+    if not a or not a[0].isdigit():
+        return await m.answer("Foydalanish: /sponsorskip <soniya 0-120> [sponsor_id]\n0 = darrov o'tkazish mumkin. Standart: /set sponsor_skip_after 5")
+    try:
+        n = sponsor.set_skip(int(a[0]), a[1] if len(a) > 1 else "")
+    except ValueError as e:
+        return await m.answer(f"❌ {e}")
+    await m.answer(f"✅ {n} ta sponsor slotida o'tkazish vaqti {a[0]} soniya." if n else "Sponsor video slot topilmadi.")
 
 
 @router.message(Command("sponsordel"))

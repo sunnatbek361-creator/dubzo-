@@ -11,3 +11,4 @@ numpy
 # ixtiyoriy (fon musiqasini ajratish, og'ir): demucs
 aiohttp>=3.9          # TTS provayderlari va cloud_dub (avval requirements.txt'da yo'q edi)
 # ixtiyoriy: Gapiring (mahalliy Gapi TTS) -> requirements-gapiring.txt
+cryptography>=42

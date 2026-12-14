@@ -62,7 +62,7 @@ def register(src: str, link: str = "") -> dict:
         raise ValueError(f"videoni tayyorlab bo'lmadi: {str(e)[:120]}")
     slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
     slot = {"id": fid, "position": "pre", "network": "video", "file": fid, "enabled": True, "required": True,
-            "strict": False, "skip_after": 5, "title": "Sponsor", "link": link, "duration": round(dur, 1)}
+            "strict": False, "skip_after": cfg.get_int("sponsor_skip_after", 5), "title": "Sponsor", "link": link, "duration": round(dur, 1)}
     slots.append(ads.validate_slot(slot))
     db.set_setting("ad_slots", json.dumps(slots[: ads.MAX_SLOTS], ensure_ascii=False))
     hashes[sha] = fid
@@ -89,7 +89,7 @@ def attach(fid: str, link: str = "") -> dict:
         except Exception:
             dur = 0.0
         slots.append(ads.validate_slot({"id": fid, "position": "pre", "network": "video", "file": fid, "enabled": True,
-                                        "required": True, "strict": False, "skip_after": 5, "title": "Sponsor", "link": link,
+                                        "required": True, "strict": False, "skip_after": cfg.get_int("sponsor_skip_after", 5), "title": "Sponsor", "link": link,
                                         "duration": round(dur, 1)}))
         db.set_setting("ad_slots", json.dumps(slots[: ads.MAX_SLOTS], ensure_ascii=False))
         created = True
@@ -150,3 +150,19 @@ async def download_url(url: str, dest: str, max_mb: int = MAX_URL_MB, *, resolve
         await netsafe.download(url, dest, max_mb=max_mb, resolver=resolver)
     except netsafe.UnsafeURL as e:
         raise ValueError(str(e))
+
+
+def set_skip(seconds: int, fid: str = "") -> int:
+    """Sponsor slotlarining 'o'tkazish' vaqtini o'zgartiradi (fid bo'sh bo'lsa — hamma video-sponsorlar). FAQAT ad_slots JSON'dagi
+    skip_after maydoni o'zgaradi: asosiy video, uning URL'i va fayllari tegilmaydi. Qaytaradi: o'zgargan slotlar soni."""
+    if not 0 <= int(seconds) <= 120:
+        raise ValueError("0 dan 120 gacha soniya")
+    slots, _ = ads.parse_slots(cfg.get("ad_slots") or "[]")
+    n = 0
+    for x in slots:
+        if x.get("network") == "video" and (not fid or x.get("id") == fid):
+            x["skip_after"] = int(seconds)
+            n += 1
+    if n:
+        db.set_setting("ad_slots", json.dumps([ads.validate_slot(x) for x in slots][: ads.MAX_SLOTS], ensure_ascii=False))
+    return n
