@@ -180,8 +180,15 @@ class CloudDubChainTests(unittest.TestCase):
         self._orig = (cloud_dub._gemini_translate, cloud_dub._groq_translate)
         import db
         db.set_setting("translator_order", "")
+        import provmgr
+        self._env = {k: os.environ.get(k) for k in ("GEMINI_API_KEY_1", "GROQ_API_KEY")}
+        os.environ["GEMINI_API_KEY_1"] = "g" * 20          # provmgr: kalitsiz provayder o'tkazib yuboriladi
+        os.environ["GROQ_API_KEY"] = "q" * 20
+        provmgr.reset_all_for_tests()
 
     def tearDown(self):
+        for k, v in self._env.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         self.cd._gemini_translate, self.cd._groq_translate = self._orig
         import db
         db.set_setting("translator_order", "")

@@ -88,6 +88,7 @@ async def tg_hook(secret: str, request: Request, x_telegram_bot_api_secret_token
 
 # ---------- Mini app ----------
 _T0 = time.time()
+log = logging.getLogger("api")
 
 
 @app.get("/health")
@@ -119,6 +120,16 @@ async def health():
         out["queue"] = runner.queue.qsize()
     except Exception:  # noqa: BLE001
         out["queue"] = None
+    try:                                   # v6.8: kunlik limit, resurs, provayder holati (kalit/token qiymatlarisiz)
+        import capacity
+        import provmgr
+        out["daily"] = capacity.snapshot()
+        r = capacity.resources()
+        out["resources"] = {k: r[k] for k in ("mem_free_mb", "mem_used_pct", "load_per_core", "cpu_pct", "source")}
+        out["allowed_workers"] = capacity.allowed_workers(jobs.worker_count(cfg.get("dub_workers")), r)
+        out["providers"] = {n: provmgr.health(n)["state"] for n in provmgr.names()}
+    except Exception:  # noqa: BLE001
+        log.warning("health: kengaytirilgan ma'lumot olinmadi")
     return out
 
 
@@ -140,6 +151,24 @@ async def card(x_init_data: str = Header("")):
     return {"enabled": True, "number": cfg.fmt_card(c["number"]), "raw": c["number"], "holder": c["holder"],
             "bot": bot_me.username,
             "plans": {k: {"days": pl[k][0], "sum": v} for k, v in c["prices"].items()}}
+
+
+async def _fsub_missing(uid: int, fresh: bool = False) -> list[dict]:
+    """Majburiy obuna: a'zo bo'lmagan kanallar [{title, link}]. Admin tekshirilmaydi; xato/sozlama muammosi — ruxsat (fail-open)."""
+    try:
+        import forcesub
+        if not runner.bot or cfg.is_admin(uid):
+            return []
+        return [{"title": c["title"], "link": c["link"]} for c in await forcesub.missing(runner.bot, uid, fresh=fresh)]
+    except Exception:  # noqa: BLE001
+        logging.getLogger("api").warning("majburiy obuna tekshiruvi xato — ruxsat berildi", exc_info=True)
+        return []
+
+
+@app.get("/api/sub")
+async def sub_status(fresh: int = 0, x_init_data: str = Header("")):
+    u = auth(x_init_data)
+    return {"channels": await _fsub_missing(u["id"], bool(fresh))}
 
 
 @app.get("/api/me")
@@ -457,6 +486,8 @@ async def _gate_check(u: dict, eid: int, pass_: str) -> dict | None:
 @app.post("/api/play")
 async def play(body: dict, x_init_data: str = Header("")):
     u = auth(x_init_data)
+    if await _fsub_missing(u["id"]):
+        raise HTTPException(403, "subscribe")          # majburiy obuna: video manzili BERILMAYDI (mijoz obuna oynasini ko'rsatadi)
     ep = db.get_episode(int(body["series"]), int(body["ep"]), body.get("lang", "uz"))
     if not ep:
         raise HTTPException(404)
@@ -538,6 +569,8 @@ async def dubs_list(x_init_data: str = Header("")):
 @app.post("/api/play_dub")
 async def play_dub(body: dict, x_init_data: str = Header("")):
     u = auth(x_init_data)
+    if await _fsub_missing(u["id"]):
+        raise HTTPException(403, "subscribe")
     d = db.get_dub(int(body["id"]))
     if not d or not Path(d["path"]).exists():
         raise HTTPException(404)
@@ -955,7 +988,12 @@ async def admin_upload_finish(body: dict, x_init_data: str = Header("")):
     mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
     final = part.with_suffix(".mp4")
     await asyncio.to_thread(part.replace, final)
-    await runner.queue.put(runner.Job(u["id"], u["id"], "uz", "", lang, mode, sid, ep, local_path=str(final)))
+    import capacity
+    try:
+        await runner.queue.put(runner.Job(u["id"], u["id"], "uz", "", lang, mode, sid, ep, local_path=str(final)))
+    except capacity.DailyCapReached as e:
+        final.unlink(missing_ok=True)
+        raise HTTPException(429, "daily_cap") from e
     return {"ok": True, "queued": runner.queue.qsize()}
 
 

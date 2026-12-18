@@ -273,7 +273,10 @@ async def admin_upload(m: Message):
             "(hajm cheklovisiz, bo'laklab yuklaydi, uzilsa davom ettiradi).\n"
             "Yoki o'z Bot API serveringizni ulang (BOT_API_URL).")
     mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
-    await queue.put(Job(m.chat.id, m.from_user.id, "uz", v.file_id, lang, mode, int(sid), int(ep)))
+    try:
+        await queue.put(Job(m.chat.id, m.from_user.id, "uz", v.file_id, lang, mode, int(sid), int(ep), uniq=getattr(v, "file_unique_id", "") or ""))
+    except _cap().DailyCapReached as e:
+        return await m.answer(t(lang, "cap_full", n=e.limit))
     await m.answer(f"✅ Navbatga qo'shildi: №{sid}, {ep}-qism, {lang}, {kind}")
 
 
@@ -352,9 +355,18 @@ async def ad_go(c: CallbackQuery, state: FSMContext):
     lang = (cfg.dub_langs() or ["uz"])[0]
     await state.clear()
     mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
-    await queue.put(Job(c.message.chat.id, c.from_user.id, "uz", data["file_id"], lang, mode, int(sid), int(ep)))
+    try:
+        await queue.put(Job(c.message.chat.id, c.from_user.id, "uz", data["file_id"], lang, mode, int(sid), int(ep), uniq=data.get("uniq", "")))
+    except _cap().DailyCapReached as e:
+        await c.message.edit_text(t(lang, "cap_full", n=e.limit))
+        return await c.answer()
     await c.message.edit_text(f"✅ Navbatga qo'shildi: №{sid}, {ep}-qism, {lang}, {KIND_LABEL[kind]}")
     await c.answer()
+
+
+def _cap():
+    import capacity
+    return capacity
 
 
 # ---------- Foydalanuvchi: video dublyaj ----------
@@ -374,8 +386,13 @@ async def got_video(m: Message, state: FSMContext):
     daily = cfg.get_int("daily_limit", 5)
     if db.jobs_today(m.from_user.id) >= daily and not cfg.is_admin(m.from_user.id):
         return await m.answer(t(lang, "limit", n=daily))
+    import capacity
+    try:
+        capacity.check_accept(m.from_user.id)          # umumiy kunlik limit (Asia/Tashkent): oldindan xabar berish
+    except capacity.DailyCapReached as e:
+        return await m.answer(t(lang, "cap_full", n=e.limit))
     title = (getattr(v, "file_name", None) or m.caption or "Video")[:80]
-    await state.update_data(file_id=v.file_id, title=title, size=getattr(v, "file_size", 0) or 0)
+    await state.update_data(file_id=v.file_id, uniq=getattr(v, "file_unique_id", "") or "", title=title, size=getattr(v, "file_size", 0) or 0)
     rows = []
     for tg in (cfg.dub_langs() if ready else []):  # standart: faqat o'zbekcha
         rows.append([InlineKeyboardButton(text=t(lang, f"quick_{tg}"), callback_data=f"qd:{tg}:bg"),
@@ -397,10 +414,14 @@ async def quick_dub(c: CallbackQuery, state: FSMContext):
     _, target, mode = c.data.split(":", 2)
     if target not in cfg.dub_langs() or mode not in ("bg", "only"):
         return await c.answer("—")
-    job = Job(c.message.chat.id, c.from_user.id, lang, data["file_id"], target, mode, title=data.get("title", "Video"))
+    job = Job(c.message.chat.id, c.from_user.id, lang, data["file_id"], target, mode, title=data.get("title", "Video"), uniq=data.get("uniq", ""))
     await state.clear()
+    try:
+        await queue.put(job)
+    except _cap().DailyCapReached as e:
+        await c.message.edit_text(t(lang, "cap_full", n=e.limit))
+        return await c.answer()
     db.log_job(c.from_user.id)
-    await queue.put(job)
     await c.message.edit_text(t(lang, "queued", pos=queue.qsize()))
     await c.answer()
 
@@ -426,10 +447,14 @@ async def chose_mode(c: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     if "file_id" not in data or "target" not in data:
         return await c.answer("—")
-    job = Job(c.message.chat.id, c.from_user.id, lang, data["file_id"], data["target"], c.data.split(":")[1], title=data.get("title", "Video"))
+    job = Job(c.message.chat.id, c.from_user.id, lang, data["file_id"], data["target"], c.data.split(":")[1], title=data.get("title", "Video"), uniq=data.get("uniq", ""))
     await state.clear()
+    try:
+        await queue.put(job)
+    except _cap().DailyCapReached as e:
+        await c.message.edit_text(t(lang, "cap_full", n=e.limit))
+        return await c.answer()
     db.log_job(c.from_user.id)
-    await queue.put(job)
     await c.message.edit_text(t(lang, "queued", pos=queue.qsize()))
     await c.answer()
 
@@ -499,6 +524,46 @@ async def link(m: Message):
         if key in low:
             return await m.answer(t(lang, "link_blocked", site=name))
     await m.answer(t(lang, "link_other"))
+
+
+# ---------- v6.7: majburiy obuna (bir nechta kanal) ----------
+import forcesub  # noqa: E402
+from forcesub_bot import ForceSubMiddleware, keyboard as _fs_kb, router as fsub_router  # noqa: E402
+
+dp.message.outer_middleware(ForceSubMiddleware())
+dp.callback_query.outer_middleware(ForceSubMiddleware())
+dp.include_router(fsub_router)
+
+
+@dp.callback_query(F.data == "fsub:check")
+async def fsub_check(c: CallbackQuery, bot: Bot):
+    """«Obunani tekshirish»: keshni chetlab o'tib qayta tekshiradi; a'zo bo'lsa darrov ruxsat va bosh menyu."""
+    miss = await forcesub.missing(bot, c.from_user.id, fresh=True)
+    if miss:
+        text, rows = forcesub.prompt(miss)
+        await c.answer("Hali hammasiga a'zo emassiz: " + ", ".join(x["title"] for x in miss)[:150], show_alert=True)
+        try:
+            await c.message.edit_text(text, reply_markup=_fs_kb(rows))
+        except Exception:  # noqa: BLE001  (matn o'zgarmagan bo'lsa Telegram xato beradi)
+            pass
+        return
+    await c.answer("✅ Obuna tasdiqlandi")
+    try:
+        await c.message.delete()
+    except Exception:  # noqa: BLE001
+        pass
+    uid = c.from_user.id
+    db.ensure_user(uid)
+    if db.get_lang(uid):
+        lang = L(uid)
+        ikb = start_inline_kb(lang, uid)
+        if ikb:
+            await bot.send_message(uid, t(lang, "menu_ready"), reply_markup=menu(lang, uid))
+            await bot.send_message(uid, welcome_text(lang), reply_markup=ikb)
+        else:
+            await bot.send_message(uid, welcome_text(lang), reply_markup=menu(lang, uid))
+    else:
+        await bot.send_message(uid, t("uz", "choose_lang"), reply_markup=lang_kb())
 
 
 dp.include_router(admin_router)
@@ -579,7 +644,11 @@ async def download_with_retry(bot: Bot, job: Job, dest: str) -> bool:
 
 async def worker(bot: Bot, n: int = 0):
     loop = asyncio.get_running_loop()
+    import capacity
     while True:
+        # dinamik parallellik: RAM/CPU tanqis bo'lsa yuqori raqamli ishchilar yangi job olmaydi (1-ishchi doim ishlaydi)
+        while n >= await asyncio.to_thread(capacity.allowed_workers, jobs.worker_count(cfg.get("dub_workers"))):
+            await asyncio.sleep(5)
         job: Job = await queue.get()
         tmp = tempfile.mkdtemp(prefix="dubzo_")
         status_msg = None
@@ -590,7 +659,7 @@ async def worker(bot: Bot, n: int = 0):
                 status_msg = await bot.send_message(job.chat_id, t(job.lang, "working"))
             src = str(Path(tmp) / "in.mp4")
             if job.local_path:  # web orqali yuklangan (Telegram chegarasiz)
-                await asyncio.to_thread(shutil.move, job.local_path, src)
+                await asyncio.to_thread(shutil.copyfile, job.local_path, src)   # ko'chirmaymiz: restartdan keyin ham manba qoladi (job tugagach o'chadi)
             else:
                 try:
                     got = await download_with_retry(bot, job, src)
@@ -615,12 +684,13 @@ async def worker(bot: Bot, n: int = 0):
 
                 def on_stage(st: str):
                     jobs.tracker.stage(tkey, st)
+                    queue.set_stage(getattr(job, "jid", 0), st)
                     if status_msg:
                         loop.call_soon_threadsafe(lambda s=st: asyncio.create_task(_upd(s)))
 
                 await asyncio.to_thread(
                     pipeline.dub, src, out, job.target, job.mode, str(Path(tmp) / "w"), on_stage=on_stage,
-                    voice_scope=(f"series:{job.series_id}" if job.series_id else ""),
+                    voice_scope=(f"series:{job.series_id}" if job.series_id else ""), episode=int(getattr(job, "ep", 0) or 0),
                 )
             if job.mode != "raw" and cfg.get("qc_enabled") != "0":
                 import qc                    # sifat nazorati: sifatsiz natija katalogga qo'yilmaydi (faststart store_episode'da ta'minlanadi)

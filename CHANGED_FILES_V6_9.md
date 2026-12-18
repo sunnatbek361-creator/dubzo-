@@ -1,0 +1,5 @@
+# CHANGED_FILES_V6_9
+Yangi: `audiodiag.py`, `synthvoice.py` (faqat test), `voicecls.py`, `diarize.py`, `activespeaker.py`, `trqa.py`, `scripts/audio_audit.py`, `scripts/eval_gender.py`, `scripts/eval_translation.py`, `scripts/profile_audio.py`, `tests/data/tr_samples.json`, `tests/test_v69_audio.py`, `tests/test_v69_voice.py`, `tests/test_v69_trqa.py`, `tests/test_v69_identity.py`, `reports_data/*.json`, hisobotlar (AUDIO_QUALITY_REPORT, SPEAKER_DIARIZATION_REPORT, TRANSLATION_QUALITY_REPORT, PERFORMANCE_REPORT_V6_9).
+O'zgargan: `cloud_dub.py` (limiter level=0, nutq kesilmaydi, `_normalize_clip`, `fit_report`, Groq prev/next, `_qa_fix`, episode), `pipeline.py` (limiter, episode), `main.py` (episode), `tts/classify.py` + `tts/models.py` (verdict/reasons), `config.py` (`tr_qa`, `clip_norm`), `tests/test_integration.py` (soxta funksiya imzosi).
+Yangi sozlamalar: `tr_qa` (1), `clip_norm` (1) — Railway Variables yoki `/set` orqali; yangi kalit/env kerak emas.
+Test: 485 ta (OK, 18 skip) — v6.8 da 436 edi.

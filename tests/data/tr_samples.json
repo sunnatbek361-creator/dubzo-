@@ -1,0 +1,57 @@
+{
+ "names": {
+  "Anna": "Anna",
+  "John": "Jon",
+  "Carter": "Karter"
+ },
+ "lines": [
+  {
+   "text": "Where were you last night? I called you three times.",
+   "sec": 3.0
+  },
+  {
+   "text": "I was at work, Anna. The boss kept us until midnight.",
+   "sec": 3.2
+  },
+  {
+   "text": "You always say that. I don't believe you anymore.",
+   "sec": 3.0
+  },
+  {
+   "text": "Please, listen to me. It's not what you think.",
+   "sec": 2.8
+  },
+  {
+   "text": "Then tell me the truth, John. Right now.",
+   "sec": 2.5
+  },
+  {
+   "text": "Okay. I met Mr. Carter. He offered me a new job in Berlin.",
+   "sec": 4.0
+  },
+  {
+   "text": "Berlin? You want to leave the country?",
+   "sec": 2.2
+  },
+  {
+   "text": "I haven't decided yet. I wanted to talk to you first.",
+   "sec": 3.0
+  },
+  {
+   "text": "Hey, are you two still fighting out there?",
+   "sec": 2.0
+  },
+  {
+   "text": "Mind your own business, Tom!",
+   "sec": 1.6
+  },
+  {
+   "text": "Sorry, sorry. Dinner is ready, by the way.",
+   "sec": 2.4
+  },
+  {
+   "text": "We'll finish this later. Anna, come inside.",
+   "sec": 2.4
+  }
+ ]
+}

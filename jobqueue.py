@@ -25,7 +25,8 @@ import db
 ACTIVE = ("queued", "held", "running")
 SCHEMA = """CREATE TABLE IF NOT EXISTS dub_jobs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, jkey TEXT, status TEXT, priority INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0,
-  payload TEXT, error TEXT DEFAULT '', stages TEXT DEFAULT '', created INTEGER, started INTEGER DEFAULT 0, finished INTEGER DEFAULT 0);
+  payload TEXT, error TEXT DEFAULT '', stages TEXT DEFAULT '', created INTEGER, started INTEGER DEFAULT 0, finished INTEGER DEFAULT 0,
+  stage TEXT DEFAULT '', counts INTEGER DEFAULT 1);
 CREATE INDEX IF NOT EXISTS dub_jobs_status ON dub_jobs(status, priority, id);"""
 _ready = False
 
@@ -37,13 +38,18 @@ def _init():
     for stmt in SCHEMA.split(";"):
         if stmt.strip():
             db._x(stmt, (), "rowcount")
+    for col in ("stage TEXT DEFAULT ''", "counts INTEGER DEFAULT 1"):       # v6.7 -> v6.8 migratsiya (eski baza saqlanadi)
+        try:
+            db._x(f"ALTER TABLE dub_jobs ADD COLUMN {col}", (), "rowcount")
+        except Exception:  # noqa: BLE001  (ustun allaqachon bor)
+            pass
     _ready = True
 
 
 def job_key(job) -> str:
     if getattr(job, "series_id", 0):
         return f"s{job.series_id}:e{job.ep}:{job.target}:{job.mode}"
-    return f"f:{job.file_id or job.local_path}:{job.target}:{job.mode}"
+    return f"f:{getattr(job, 'uniq', '') or job.file_id or job.local_path}:{job.target}:{job.mode}"
 
 
 class JobQueue:
@@ -67,16 +73,22 @@ class JobQueue:
     def task_done(self):
         pass
 
-    async def put(self, job, priority: int = 5) -> int:
-        """Qo'shadi va job ID qaytaradi. Faol dublikat bo'lsa — mavjud ID (qayta qo'shilmaydi)."""
+    async def put(self, job, priority: int = 5, enforce_cap: bool = True) -> int:
+        """Qo'shadi va job ID qaytaradi. Faol dublikat bo'lsa — mavjud ID (qayta qo'shilmaydi).
+        Kunlik umumiy limit (capacity.check_accept, Asia/Tashkent) to'lgan bo'lsa capacity.DailyCapReached ko'tariladi.
+        Job DARHOL bazaga yoziladi (qabul qilindi); bajarilishi worker bo'sh bo'lganda boshlanadi."""
         _init()
         key = job_key(job)
         dup = db._x("SELECT id FROM dub_jobs WHERE jkey=? AND status IN ('queued','held','running')", (key,), "one")
         if dup:
             logging.info("job dublikat, qo'shilmadi: %s (id=%s)", key, dup["id"])
             return int(dup["id"])
-        jid = db._x("INSERT INTO dub_jobs(jkey,status,priority,payload,created) VALUES(?,?,?,?,?)",
-                    (key, "queued", int(priority), json.dumps(dataclasses.asdict(job)), int(time.time())))
+        counts = 0 if getattr(job, "mode", "") == "raw" else 1          # xom (dublyajsiz) yuklash kunlik dublyaj limitiga kirmaydi
+        if enforce_cap and counts:
+            import capacity
+            capacity.check_accept(getattr(job, "user_id", 0))
+        jid = db._x("INSERT INTO dub_jobs(jkey,status,priority,payload,created,counts) VALUES(?,?,?,?,?,?)",
+                    (key, "queued", int(priority), json.dumps(dataclasses.asdict(job)), int(time.time()), counts))
         job.jid = jid
         self._jobs[jid] = job
         async with self._cond():
@@ -116,6 +128,12 @@ class JobQueue:
             return jid
         return 0
 
+    def set_stage(self, jid: int, stage: str):
+        """Progress: joriy bosqich bazada (qayta ishga tushganda qaysi bosqichda qolgani ko'rinadi)."""
+        if jid:
+            _init()
+            db._x("UPDATE dub_jobs SET stage=? WHERE id=?", (stage[:30], jid), "rowcount")
+
     # ---- yakun ----
     async def finish(self, job, ok: bool, err: str = "", stages: dict | None = None):
         _init()
@@ -128,8 +146,9 @@ class JobQueue:
         now = int(time.time())
         st = json.dumps(stages or {})
         if ok:
-            db._x("UPDATE dub_jobs SET status='done', error='', stages=?, finished=? WHERE id=?", (st, now, jid), "rowcount")
+            db._x("UPDATE dub_jobs SET status='done', error='', stages=?, stage='done', finished=? WHERE id=?", (st, now, jid), "rowcount")
             self._jobs.pop(jid, None)
+            self._drop_source(job)
             return
         retries = cfg.get_int("dub_retries", 2)
         if err and row["status"] == "running" and row["attempts"] <= retries:
@@ -141,6 +160,18 @@ class JobQueue:
         status = "cancelled" if row["status"] == "cancelled" else ("quality_review" if "QualityFailure" in (err or "") else "failed")
         db._x("UPDATE dub_jobs SET status=?, error=?, stages=?, finished=? WHERE id=?", (status, (err or row["error"] or "")[:300], st, now, jid), "rowcount")
         self._jobs.pop(jid, None)
+        if status != "quality_review":            # sifat tekshiruvida admin qayta urinishi uchun manba saqlanadi
+            self._drop_source(job)
+
+    @staticmethod
+    def _drop_source(job):
+        """Web orqali yuklangan manba fayl faqat job YAKUNLANGANDA o'chiriladi (qayta ishga tushsa/qayta urinsa kerak bo'ladi)."""
+        lp = getattr(job, "local_path", "")
+        if lp:
+            try:
+                os.unlink(lp)
+            except OSError:
+                pass
 
     async def _requeue(self, jid: int, priority: int):
         async with self._cond():
@@ -255,7 +286,9 @@ class JobQueue:
     def perf(self, last: int = 200) -> dict:
         """Bosqichlar bo'yicha o'rtacha/maks. vaqt va muvaffaqiyat foizi (oxirgi `last` tugagan job)."""
         _init()
-        rows = db._x("SELECT status, stages FROM dub_jobs WHERE status IN ('done','failed') ORDER BY id DESC LIMIT ?", (last,), "all")
+        rows = db._x("SELECT status, stages, created, started, finished FROM dub_jobs WHERE status IN ('done','failed') ORDER BY id DESC LIMIT ?", (last,), "all")
+        waits = [r["started"] - r["created"] for r in rows if r["started"] and r["created"]]
+        runs = [r["finished"] - r["started"] for r in rows if r["started"] and r["finished"] and r["status"] == "done"]
         acc: dict[str, list[float]] = {}
         done = failed = 0
         for r in rows:
@@ -270,4 +303,6 @@ class JobQueue:
         real = {k: v for k, v in stages.items() if k != "total"}
         slowest = max(real, key=lambda k: real[k]["total"]) if real else ""
         return {"done": done, "failed": failed, "success_pct": round(100 * done / (done + failed), 1) if rows else 0.0,
-                "stages": stages, "slowest": slowest}
+                "stages": stages, "slowest": slowest,
+                "wait_s": {"avg": round(sum(waits) / len(waits), 1), "max": max(waits)} if waits else {},
+                "run_s": {"avg": round(sum(runs) / len(runs), 1), "max": max(runs)} if runs else {}}

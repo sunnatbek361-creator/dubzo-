@@ -10,6 +10,7 @@ Kalit siyosati: 1-kalit limiti tugasa 2-kalitga O'TILMAYDI (limitni aylanib o'ti
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 import json
 import logging
@@ -303,13 +304,37 @@ async def make_brief(translator: "GeminiClient", texts: list[str], limit_chars: 
         return None
 
 
+def _ckey(kind: str, *parts) -> str:
+    raw = json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str)
+    return kind + ":" + hashlib.sha256(raw.encode()).hexdigest()
+
+
 async def translate_all(texts: list[str], target: str, slots, hints, budgets, *, system_prompt: str,
                         char_budget: Callable[[float], int], translator: GeminiClient,
-                        reviewer: GeminiClient | None = None, parallel: int = 1) -> tuple[Result, dict]:
+                        reviewer: GeminiClient | None = None, parallel: int = 1, cache=None, glossary=None) -> tuple[Result, dict]:
     """Barcha satrlar: tarjimon -> (ixtiyoriy) muharrir. Qaytaradi: (natija, {'model','edits','reviewed'})."""
-    info = {"model": "", "edits": 0, "reviewed": False, "brief": False, "chunks": 0, "parallel": 1, "sec": 0.0}
+    info = {"model": "", "edits": 0, "reviewed": False, "brief": False, "chunks": 0, "parallel": 1, "sec": 0.0, "cache_hits": 0, "api_chunks": 0}
     t0 = time.monotonic()
-    brief = await make_brief(translator, texts)
+    bkey = _ckey("brief", target, texts)
+    brief = cache.get(bkey) if cache else None             # xulosa keshdan: qayta urinishda bo'laklar kaliti o'zgarmaydi
+    if not brief:
+        brief = await make_brief(translator, texts)
+        if brief and cache:
+            cache.put(bkey, brief)
+    if glossary is not None:                                # serial bo'yicha doimiy lug'at: ism imlosi qismlar orasida bir xil
+        try:
+            import glossary as _g
+            old_terms = glossary.load()
+            if brief is not None or old_terms:
+                brief = dict(brief or {})
+                brief["glossary"] = _g.merge(old_terms, brief.get("glossary") or [])
+                if brief["glossary"]:
+                    glossary.save(brief["glossary"])
+                else:
+                    brief.pop("glossary", None)
+                brief = brief or None
+        except Exception as e:  # noqa: BLE001  (lug'at yordamchi: xato tarjimani to'xtatmaydi)
+            log.warning("lug'at ishlamadi: %s", scrub(f"{type(e).__name__}: {e}")[:120])
     info["brief"] = brief is not None
     spans = [(st, min(st + CHUNK, len(texts))) for st in range(0, len(texts), CHUNK)]
     par = max(1, min(int(parallel or 1), len(spans) or 1))
@@ -336,7 +361,14 @@ async def translate_all(texts: list[str], target: str, slots, hints, budgets, *,
             user["prev"] = texts[max(0, start - 4):start]
         if end < len(texts):
             user["next"] = texts[end:end + 2]
+        ckey = _ckey("chunk", target, system_prompt, user, reviewer is not None)
+        hit = cache.get(ckey) if cache else None
+        if hit and isinstance(hit, list) and len(hit) == len(lines):    # tugagan bo'lak qayta tarjima qilinmaydi
+            info["cache_hits"] += 1
+            return [tuple(x) for x in hit]
         async with sem:
+            info["api_chunks"] += 1
+            reviewed_ok = reviewer is None
             draft = None
             for attempt in range(2):                   # javob to'liq bo'lmasa bir marta qayta so'raymiz
                 parsed = await translator.generate_json(system_prompt, json.dumps(user, ensure_ascii=False))
@@ -355,8 +387,11 @@ async def translate_all(texts: list[str], target: str, slots, hints, budgets, *,
                     draft, n = apply_edits(rp, lines, draft)
                     info["edits"] += n
                     info["reviewed"] = True
+                    reviewed_ok = True
                 except Exception as e:                  # muharrir xatosi tarjimani to'xtatmaydi
                     log.warning("Gemini muharrir ishlamadi (qoralama qoldi): %s", scrub(f"{type(e).__name__}: {e}")[:150])
+            if cache and reviewed_ok:                       # muharrir yiqilgan bo'lsa keshlanmaydi: keyingi urinishda qayta ko'riladi
+                cache.put(ckey, [list(x) for x in draft])
             return draft
 
     drafts = await asyncio.gather(*(one(a, b) for a, b in spans))   # natija asl vaqt tartibida birlashtiriladi
@@ -383,7 +418,7 @@ def _gate_for(key: Secret, env_get) -> "Gate":
 
 
 def run(texts, target, slots, hints, budgets, *, env_get: Callable[[str], str], system_prompt: str,
-        char_budget: Callable[[float], int], transport=None, secret_get: Callable[[str], str] | None = None) -> tuple[Result, dict]:
+        char_budget: Callable[[float], int], transport=None, secret_get: Callable[[str], str] | None = None, cache=None, glossary=None) -> tuple[Result, dict]:
     """Sinxron kirish nuqtasi (cloud_dub oqimi threadda ishlaydi). Kalitlar FAQAT muhitdan."""
     import os
     get = secret_get or (lambda n: os.environ.get(n, ""))
@@ -404,7 +439,7 @@ def run(texts, target, slots, hints, budgets, *, env_get: Callable[[str], str], 
             r = (GeminiClient(k2, models, tr, gate=_gate_for(k2, env_get))
                  if (k2 and review and k2.reveal() != k1.reveal()) else None)
             return await translate_all(texts, target, slots, hints, budgets, system_prompt=system_prompt,
-                                       char_budget=char_budget, translator=t, reviewer=r, parallel=par)
+                                       char_budget=char_budget, translator=t, reviewer=r, parallel=par, cache=cache, glossary=glossary)
         finally:
             await tr.aclose()
     return asyncio.run(go())

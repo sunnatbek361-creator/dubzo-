@@ -65,6 +65,7 @@ HELP = """🛠 Admin buyruqlari
 /set el_voices_male ID1,ID2,ID3 — erkak personajlar ovozlari
 /set el_voices_female ID1,ID2 — ayol personajlar ovozlari
 🔊 TTS provayderlari (VoiceLab/Gapi/ElevenLabs/Edge): /tts · /ttsvoices · /ttsvoice · /ttsbind · /ttstest · /ttsstats
+☁️ Cloudflare Workers AI (zaxira tarjima/STT): /cf · /cf test · /cf model ...
 🔑 Kalitlar va sozlamalar chatdan: /setkey · /importkeys (.env qatorlari: kalit + WEBAPP_URL, BG_LEVEL...) · /delkey · /keys
 /set dub_access admin|all — dublyaj bo'limi: faqat admin (standart) yoki hamma
 /set max_speakers 6 — bir videodagi ovozlar soni

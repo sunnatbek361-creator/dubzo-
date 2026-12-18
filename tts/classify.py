@@ -32,9 +32,20 @@ def build_speaker_infos(speakers: list[str], genders: list[str], hints: list, du
         # akustik dalil yo'q (faqat matn/LLM) -> past ishonch; kam dalil -> kamaytirilgan ishonch
         conf = 0.25 if total == 0 else (agree / total) * min(1.0, total / 6.0)
         g, conf = refine_by_timbre(g, conf, [hints[i][1] for i in idxs], [timbres[i] for i in idxs] if timbres else [])
+        verdict, reasons = "", ()
+        try:                                  # v6.9: MALE/FEMALE/UNCERTAIN hukmi (F0+tembr+prosodiya); yorliqni faqat aniq ziddiyatda neytrallaydi
+            import voicecls
+            v = voicecls.classify_hints([hints[i] for i in idxs], [timbres[i] for i in idxs] if timbres else None,
+                                        [durations[i] for i in idxs])
+            verdict, reasons = v.label, tuple(v.reasons)
+            if v.label == voicecls.UNCERTAIN and g in ("male", "female") and conf < 0.6 and \
+                    {"timbre_child", "very_high_f0_child_or_falsetto", "f0_timbre_conflict"} & set(v.reasons):
+                g, conf = "neutral", min(conf, 0.35)
+        except Exception:  # noqa: BLE001  (yangi tasnif xato bersa eski natija saqlanadi)
+            pass
         out[sp] = SpeakerInfo(gender=g if g in ("male", "female") else "neutral",
                               confidence=round(conf, 3),
-                              seconds=sum(durations[i] for i in idxs))
+                              seconds=sum(durations[i] for i in idxs), verdict=verdict, reasons=reasons)
     return out
 
 

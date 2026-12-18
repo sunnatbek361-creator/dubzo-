@@ -107,10 +107,10 @@ video::-internal-media-controls-download-button{display:none}video::-webkit-medi
 <script src="sched.js"></script>
 <script>
 const tg=Telegram.WebApp;tg.ready();tg.expand();try{tg.disableVerticalSwipes()}catch(e){}
-const D={uz:{home:"Asosiy",prem:"Premium",eps:"Qismlar",audio:"Ovoz tili",close:"Yopish",next:"Keyingi →",nextin:"Keyingi qism {n} — {s} soniyadan keyin",nownext:"▶ Hozir",stay:"Bekor",theend:"Hozircha keyingi qism yo'q",
+const D={uz:{subt:"Davom etish uchun kanallarga a'zo bo'ling",subc:"✅ Obunani tekshirish",subn:"Hali a'zo bo'lmagan kanallar bor",home:"Asosiy",prem:"Premium",eps:"Qismlar",audio:"Ovoz tili",close:"Yopish",next:"Keyingi →",nextin:"Keyingi qism {n} — {s} soniyadan keyin",nownext:"▶ Hozir",stay:"Bekor",theend:"Hozircha keyingi qism yo'q",
  free:"Bepul, reklama bilan",noads:"Reklamasiz tomosha",week:"Hafta",month:"Oy",stars:"Stars",active:"Premium faol: ",
  soon:"Hozircha video yo'q",vip_d:"Bu qism faqat Premium obunachilar uchun 👑",g_card:"Karta orqali to'lash",card_t:"Karta orqali to'lov",card_n:"Karta raqami",card_copy:"Nusxalash",card_copied:"Nusxalandi",card_send:"Chekni botga yuborish",card_hint:"To'lovni qiling, so'ng chek (skrinshot) ni botga yuboring. Admin tekshirib, Premiumni yoqadi.",card_sum:"To'lov summasi",som:"so'm",gate_t:"Davom etish uchun tanlang",gate_d:"Bu qismni ko'rish uchun quyidagilardan birini bajaring:",g_pay:"Premium olish (reklamasiz)",g_sub:"Kanalga obuna bo'lish",g_chk:"Obunani tekshirish",g_ad:"Reklama ko'rib davom etish",g_not:"Obuna topilmadi. Avval kanalga a'zo bo'ling.",err:"Xatolik. Qayta urinib ko'ring.",paid:"Premium yoqildi!",ep:"qism",ref:"Do'stlarni taklif qiling",refd:"har bir do'st uchun +{d} kun Premium",inv:"Taklif qilinganlar",share:"Ulashish",mydubs:"🎬 Mening dublyajlarim",cat:"📺 Katalog",all:"Hammasi",renamePrompt:"Yangi nom kiriting:",delConfirm:"Video o'chirilsinmi?"},
- ru:{home:"Главная",prem:"Premium",eps:"Серии",audio:"Язык озвучки",close:"Закрыть",next:"Следующая →",nextin:"Серия {n} — через {s} с",nownext:"▶ Сейчас",stay:"Отмена",theend:"Следующей серии пока нет",
+ ru:{subt:"Подпишитесь на каналы, чтобы продолжить",subc:"✅ Проверить подписку",subn:"Есть каналы без подписки",home:"Главная",prem:"Premium",eps:"Серии",audio:"Язык озвучки",close:"Закрыть",next:"Следующая →",nextin:"Серия {n} — через {s} с",nownext:"▶ Сейчас",stay:"Отмена",theend:"Следующей серии пока нет",
  free:"Бесплатно, с рекламой",noads:"Просмотр без рекламы",week:"Неделя",month:"Месяц",stars:"Stars",active:"Premium активен до: ",
  soon:"Пока нет видео",vip_d:"Эта серия только для Premium 👑",g_card:"Оплата картой",card_t:"Оплата картой",card_n:"Номер карты",card_copy:"Копировать",card_copied:"Скопировано",card_send:"Отправить чек боту",card_hint:"Оплатите, затем отправьте чек (скриншот) боту. Админ проверит и включит Premium.",card_sum:"Сумма",som:"сум",gate_t:"Выберите, чтобы продолжить",gate_d:"Чтобы смотреть эту серию, выполните одно из действий:",g_pay:"Купить Premium (без рекламы)",g_sub:"Подписаться на канал",g_chk:"Проверить подписку",g_ad:"Посмотреть рекламу и продолжить",g_not:"Подписка не найдена. Сначала вступите в канал.",err:"Ошибка. Попробуйте ещё раз.",paid:"Premium включён!",ep:"сер.",ref:"Пригласите друзей",refd:"+{d} дн. Premium за каждого друга",inv:"Приглашено",share:"Поделиться",mydubs:"🎬 Мои дубляжи",cat:"📺 Каталог",all:"Все",renamePrompt:"Введите новое название:",delConfirm:"Удалить видео?"}};
 let ui=(tg.initDataUnsafe?.user?.language_code==="ru")?"ru":"uz";try{ui=localStorage.getItem("ui")||ui}catch(e){}
@@ -119,6 +119,26 @@ const $=id=>document.getElementById(id),t=k=>D[ui][k];
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const _inf=new Map();
 /* Cheksiz loading bo'lmasin: so'rov vaqt chegarasi bor; bir xil POST/DELETE so'rov tugamaguncha qayta yuborilmaydi (tez-tez bosish) */
+/* Majburiy obuna oynasi: server a'zolikni tekshiradi (/api/sub); a'zo bo'lmaganda video berilmaydi */
+let _subBusy=false;
+async function showSub(chs){
+ if(_subBusy)return;_subBusy=true;
+ try{
+  if(!chs){const r=await api("sub?fresh=1");chs=r.channels||[]}
+  let ov=$("subov");
+  if(!chs.length){if(ov)ov.remove();return}
+  if(!ov){ov=document.createElement("div");ov.id="subov";ov.style.cssText="position:fixed;inset:0;z-index:9999;background:var(--bg,#0f1115);overflow:auto;padding:24px 16px";document.body.appendChild(ov)}
+  ov.innerHTML="";
+  const h=document.createElement("div");h.className="card";
+  const b=document.createElement("b");b.textContent="📢 "+t("subt");h.appendChild(b);
+  chs.forEach(c=>{const a=document.createElement("button");a.className="gb";a.style.cssText="display:block;width:100%;margin:10px 0";a.textContent="➕ "+c.title;
+   a.onclick=()=>{try{c.link.indexOf("https://t.me/")===0&&tg.openTelegramLink?tg.openTelegramLink(c.link):tg.openLink(c.link)}catch(e){location.href=c.link}};h.appendChild(a)});
+  const k=document.createElement("button");k.className="gb";k.style.cssText="display:block;width:100%;margin-top:14px";k.textContent=t("subc");
+  k.onclick=async()=>{k.disabled=true;try{const r=await api("sub?fresh=1");if((r.channels||[]).length){showSub0(r.channels);try{tg.showAlert(t("subn"))}catch(e){}}else{$("subov")&&$("subov").remove();try{await home()}catch(e){}}}catch(e){}k.disabled=false};
+  h.appendChild(k);ov.appendChild(h)
+ }catch(e){}finally{_subBusy=false}
+}
+function showSub0(chs){_subBusy=false;return showSub(chs)}
 function api(p,body,method){
  const m=method||(body?"POST":"GET"),k=m+" "+p+" "+(body?JSON.stringify(body):"");
  if(m!=="GET"&&_inf.has(k))return _inf.get(k);
@@ -130,7 +150,7 @@ function api(p,body,method){
    const r=await fetch("/api/"+p,{method:m,signal:ac?ac.signal:undefined,
     headers:{"X-Init-Data":tg.initData,"Content-Type":"application/json"},
     body:body?JSON.stringify(body):undefined});
-   if(!r.ok)throw new Error(r.status);return await r.json()
+   if(!r.ok){if(r.status===403){try{const j=await r.clone().json();if(j&&j.detail==="subscribe")showSub()}catch(_){}}throw new Error(r.status)}return await r.json()
   }catch(e){if(e&&e.name==="AbortError")throw new Error("timeout");throw e}
   finally{clearTimeout(tm);_inf.delete(k)}
  })();
@@ -776,6 +796,6 @@ function uploadPoster(id,inp){
 async function delPoster(id){try{await api(`admin/poster/${id}`,null,"DELETE");admin()}catch(e){tg.showAlert(t("err"))}}
 async function doneReq(id){try{await api("admin/request_done",{id});admin()}catch(e){tg.showAlert(t("err"))}}
 
-(async()=>{labels();if(!tg.initData){$("v").innerHTML=`<div class="pad"><div class="card"><b>📱 Telegram Mini App</b><p class="mut">Bu sahifa Telegram bot ichidagi tugma orqali ochilishi kerak.</p></div></div>`;return}try{cfg=await api("config");me=await api("me");if(me.admin===true)$("n3").style.display="block"}catch(e){}await home();const dId=new URLSearchParams(location.search).get("dub");if(dId)playDub(+dId)})();
+(async()=>{labels();if(!tg.initData){$("v").innerHTML=`<div class="pad"><div class="card"><b>📱 Telegram Mini App</b><p class="mut">Bu sahifa Telegram bot ichidagi tugma orqali ochilishi kerak.</p></div></div>`;return}try{cfg=await api("config");me=await api("me");if(me.admin===true)$("n3").style.display="block"}catch(e){}try{const sb=await api("sub");if((sb.channels||[]).length)showSub(sb.channels)}catch(e){}await home();const dId=new URLSearchParams(location.search).get("dub");if(dId)playDub(+dId)})();
 </script>
 </body></html>

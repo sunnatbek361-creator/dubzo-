@@ -1,0 +1,118 @@
+{
+ "data": "SYNTHETIC (synthvoice.py) - real accuracy NOT measured",
+ "seed": 21,
+ "gender_f0_only_baseline": {
+  "n": 45,
+  "decided": 13,
+  "correct": 13,
+  "wrong": 0,
+  "uncertain": 32,
+  "child_as_mf": 0,
+  "child_n": 15,
+  "by_true": {
+   "male": {
+    "n": 15,
+    "male": 4,
+    "female": 0,
+    "uncertain": 11
+   },
+   "female": {
+    "n": 15,
+    "male": 0,
+    "female": 9,
+    "uncertain": 6
+   },
+   "child": {
+    "n": 15,
+    "male": 0,
+    "female": 0,
+    "uncertain": 15
+   }
+  },
+  "coverage": 0.289,
+  "accuracy_decided": 1.0,
+  "accuracy_all_adult": 0.433
+ },
+ "gender_v69_f0_timbre": {
+  "n": 45,
+  "decided": 9,
+  "correct": 9,
+  "wrong": 0,
+  "uncertain": 36,
+  "child_as_mf": 0,
+  "child_n": 15,
+  "by_true": {
+   "male": {
+    "n": 15,
+    "male": 5,
+    "female": 0,
+    "uncertain": 10
+   },
+   "female": {
+    "n": 15,
+    "male": 0,
+    "female": 4,
+    "uncertain": 11
+   },
+   "child": {
+    "n": 15,
+    "male": 0,
+    "female": 0,
+    "uncertain": 15
+   }
+  },
+  "coverage": 0.2,
+  "accuracy_decided": 1.0,
+  "accuracy_all_adult": 0.3
+ },
+ "gender_old_f0_threshold": {
+  "n": 45,
+  "decided": 41,
+  "correct": 26,
+  "wrong": 15,
+  "uncertain": 4,
+  "child_as_mf": 15,
+  "child_n": 15,
+  "by_true": {
+   "male": {
+    "n": 15,
+    "male": 11,
+    "female": 0,
+    "uncertain": 4
+   },
+   "female": {
+    "n": 15,
+    "male": 0,
+    "female": 15,
+    "uncertain": 0
+   },
+   "child": {
+    "n": 15,
+    "male": 0,
+    "female": 15,
+    "uncertain": 0
+   }
+  },
+  "coverage": 0.911,
+  "accuracy_decided": 0.634,
+  "accuracy_all_adult": 0.867
+ },
+ "diarization_same_gender": {
+  "male": {
+   "coverage": 0.156,
+   "purity": 0.571,
+   "clusters": 3,
+   "true_speakers": 15,
+   "mixed_clusters": 1,
+   "split_speakers": 1
+  },
+  "female": {
+   "coverage": 0.578,
+   "purity": 0.385,
+   "clusters": 7,
+   "true_speakers": 15,
+   "mixed_clusters": 5,
+   "split_speakers": 8
+  }
+ }
+}

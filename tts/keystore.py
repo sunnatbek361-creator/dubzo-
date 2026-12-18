@@ -22,7 +22,7 @@ def _max_acc() -> int:
 
 MAX_ACC = _max_acc()
 PREFIX = "sec_"
-FIXED = ["GROQ_API_KEY", "GEMINI_API_KEY_1", "GEMINI_API_KEY_2"]
+FIXED = ["GROQ_API_KEY", "GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
 FAMILIES = {"gapi": "GAPI_API_TOKEN_{n}", "voicelab": "VOICELAB_API_KEY_{n}", "elevenlabs": "ELEVENLABS_API_KEY_{n}",
             "gemini": "GEMINI_API_KEY_{n}"}
 
@@ -45,6 +45,8 @@ def env_name(service: str, n: str | int = "") -> str:
     s = s.lower()
     if s == "groq":
         return "GROQ_API_KEY"
+    if s in ("cloudflare", "cf"):
+        return "CLOUDFLARE_API_TOKEN"
     if s in FAMILIES:
         try:
             i = int(n)

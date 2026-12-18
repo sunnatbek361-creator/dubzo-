@@ -106,3 +106,4 @@ Hisobot: TEST_REPORT_V6_5.md.
 
 ## v6.7 (qisqa)
 Video qabul qilish (`/project`, `/intake`, `/epset`), avtomatik sifat nazorati (`qc.py`, `quality_review`), personaj ovoz izi/qulf/ajratish/tarix, provayder registry+router (`/providers`…), sponsor skip vaqti (`/sponsorskip`, `/set sponsor_skip_after`), OnShort `metadata_pending`, kalit limiti olib tashlandi. Hujjatlar: `TEST_REPORT_V6_7.md`, `API_PROVIDER_GUIDE.md`, `CHARACTER_VOICE_GUIDE.md`, `CHANGED_FILES_V6_7.md`. Qilinmagan narsalar (PostgreSQL, Redis, neyron diarization…) — TEST_REPORT_V6_7.md oxirida.
+v6.7 qo'shimcha: ko'p kanalli majburiy obuna (`/fsub`), serial lug'ati (`/gloss`), Mini App obuna oynasi. Joylash: `DEPLOYMENT_GUIDE.md`.

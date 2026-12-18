@@ -199,7 +199,7 @@ class TranslatorNoteTests(unittest.TestCase):
         a.ClientSession, a.ClientTimeout, self.cd._groq_llm_chunk = self.orig
 
     def test_primary_model_is_recorded(self):
-        async def fake(s, key, model, target, chunk, context=None):
+        async def fake(s, key, model, target, chunk, context=None, following=None):
             return [(f"T{c['i']}", "m", "M1") for c in chunk]
         self.cd._groq_llm_chunk = fake
         db.set_setting("groq_api_key", "gsk_test_key_123456")
@@ -210,7 +210,7 @@ class TranslatorNoteTests(unittest.TestCase):
         self.assertNotIn("zaxira", db.get_setting("last_translator"))
 
     def test_fallback_model_is_marked(self):
-        async def fake(s, key, model, target, chunk, context=None):
+        async def fake(s, key, model, target, chunk, context=None, following=None):
             if model == "openai/gpt-oss-120b":
                 raise RuntimeError("Groq LLM 429")
             return [(f"T{c['i']}", "m", "M1") for c in chunk]

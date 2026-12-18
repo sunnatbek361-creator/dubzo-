@@ -30,6 +30,8 @@ class SpeakerInfo:
     confidence: float = 0.0       # 0..1
     seconds: float = 0.0          # umumiy gapirish vaqti (tartiblash uchun)
     params: dict = field(default_factory=dict)  # Edge uchun pitch/rate kabi provayderga xos qo'shimchalar
+    verdict: str = ""             # v6.9 voicecls: male|female|uncertain (bo'sh = hisoblanmagan)
+    reasons: tuple = ()           # v6.9 voicecls sabablari
 
 
 @dataclass

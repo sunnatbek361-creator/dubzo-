@@ -27,6 +27,7 @@ class Job:
     ep: int = 0
     title: str = ""
     local_path: str = ""  # web orqali yuklangan fayl (Telegram 20 MB chegarasiz)
+    uniq: str = ""        # Telegram file_unique_id: bir xil faylni qayta yuborish dublikat deb topiladi (file_id har safar boshqa)
 
 
 dp = Dispatcher(storage=MemoryStorage())

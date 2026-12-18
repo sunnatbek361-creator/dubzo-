@@ -128,7 +128,7 @@ def build_vocal_remove_filter(
         dub_prep
         + bg_prep
         + f"[bg_in][sc]sidechaincompress={sc_params}[bg];"
-        + "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]"
+        + "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a]"
     )
 
 
@@ -304,6 +304,18 @@ def _has_local_deps() -> bool:
     return all(importlib.util.find_spec(m) is not None for m in ("faster_whisper", "librosa", "pydub", "numpy"))
 
 
+def _cloud_ready() -> bool:
+    """Groq kaliti YOKI yoqilgan Cloudflare Workers AI (STT zaxirasi)."""
+    import config as cfg
+    if cfg.get("groq_api_key"):
+        return True
+    try:
+        import cfai
+        return cfai.enabled()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def select_backend() -> str:
     """Qaysi dublyaj usulini tanlash: 'cloud' (Groq) yoki 'local' (faster-whisper)."""
     import config as cfg
@@ -311,7 +323,7 @@ def select_backend() -> str:
     pref = (cfg.get("dub_backend") or "auto").lower()
     if pref in ("cloud", "local"):
         return pref
-    if cfg.get("groq_api_key"):
+    if _cloud_ready():
         return "cloud"
     return "local" if _has_local_deps() else "cloud"
 
@@ -321,16 +333,16 @@ def is_ready() -> bool:
     import config as cfg
 
     if select_backend() == "cloud":
-        return bool(cfg.get("groq_api_key"))
+        return _cloud_ready()
     return _has_local_deps()
 
 
-def dub(video: str, out_path: str, target: str, mode: str, workdir: str, on_stage=None, voice_scope: str = "") -> str:
+def dub(video: str, out_path: str, target: str, mode: str, workdir: str, on_stage=None, voice_scope: str = "", episode: int = 0) -> str:
     """mode: 'bg' (asl ovoz/musiqa past) yoki 'only' (faqat dublyaj)."""
     if select_backend() == "cloud":
         import cloud_dub
 
-        return cloud_dub.dub(video, out_path, target, mode, workdir, on_stage=on_stage, voice_scope=voice_scope)
+        return cloud_dub.dub(video, out_path, target, mode, workdir, on_stage=on_stage, voice_scope=voice_scope, episode=episode)
     return _dub_local(video, out_path, target, mode, workdir, on_stage=on_stage)
 
 

@@ -107,6 +107,7 @@ def get(cid: int) -> dict | None:
 
 def _new(series_id: int, p: Profile, needs_review: bool, note: str = "") -> int:
     uncertain = p.seconds < 2.0 or p.confidence < 0.35
+    needs_review = needs_review or p.gender == "neutral" or p.confidence < 0.5      # ishonch past/jins noaniq -> admin tasdig'i kerak
     n = db._x("SELECT COUNT(*) n FROM characters WHERE series_id=?", (series_id,), "one")["n"] + 1
     tag = {"male": "Erkak", "female": "Ayol"}.get(p.gender, "Personaj")
     return db._x("INSERT INTO characters(series_id,character_name,voice_gender,confidence,f0,df,seconds,needs_review,note,created,"

@@ -194,12 +194,29 @@ def load_pcm8k(video: str, wd: Path) -> array:
 
 
 # ---------- 1. Nutq -> matn (Groq Whisper, so'z vaqt belgilari bilan) ----------
-def transcribe(mp3: str) -> list[tuple[float, float, str]]:
-    """Groq Whisper API orqali MP3 audio fayldan aniq vaqt belgili segmentlarni oladi."""
-    key = cfg.get("groq_api_key")
-    if not key:
-        raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)")
+def stt_available() -> bool:
+    """Nutq -> matn uchun kamida bitta provider (Groq kaliti yoki yoqilgan Cloudflare)."""
+    if cfg.get("groq_api_key"):
+        return True
+    try:
+        import cfai
+        return cfai.enabled()
+    except Exception:  # noqa: BLE001
+        return False
 
+
+def transcribe(mp3: str) -> list[tuple[float, float, str]]:
+    """Nutq -> matn: provmgr tartibi (stt_order, standart groq,cloudflare). Groq Whisper asosiy; Cloudflare Whisper zaxira."""
+    import provmgr
+    try:
+        return provmgr.call("stt", "transcribe", mp3)
+    except provmgr.ChainError as e:
+        if e.all_skipped:
+            raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)") from e
+        raise RuntimeError("Nutqni matnga o'girib bo'lmadi: " + str(e)) from e
+
+
+def _groq_transcribe(mp3: str, key: str) -> list[tuple[float, float, str]]:
     async def go():
         form = aiohttp.FormData()
         form.add_field("model", cfg.get("groq_model") or "whisper-large-v3-turbo")
@@ -305,11 +322,14 @@ async def _groq_llm_chunk(
     target: str,
     lines: list[dict],
     context: list[str] | None = None,
+    following: list[str] | None = None,
 ) -> list[tuple[str, str | None, str | None]]:
     sys_prompt = dub_system_prompt(target)
     user_obj: dict = {"lines": lines}
     if context:
-        user_obj["prev"] = context[-4:]
+        user_obj["prev"] = context[-4:]          # v6.9: ASL (tarjima qilinmagan) oldingi satrlar — prompt shuni kutadi
+    if following:
+        user_obj["next"] = following[:2]         # v6.9: Groq yo'lida 'next' kontekst umuman yo'q edi
     payload = {
         "model": model,
         "temperature": 0.25,
@@ -381,8 +401,10 @@ def _groq_translate(
                                 if hz:
                                     item["hz"] = round(hz)
                             chunk.append(item)
-                        ctx = [o[0] for o in out[-4:]]
-                        out.extend(await _groq_llm_chunk(s, key, model, target, chunk, context=ctx))
+                        # v6.9: kontekst — ASL satrlar (oldin: allaqachon tarjima qilingan o'zbekcha matn berilardi, prompt esa asl matn deydi)
+                        ctx = texts[max(0, start - 4):start]
+                        nxt = texts[end:end + 2]
+                        out.extend(await _groq_llm_chunk(s, key, model, target, chunk, context=ctx, following=nxt))
                     _note_translator(f"Groq LLM · {model}" + ("" if model == pref else f" (zaxira; asosiy {pref} ishlamadi)"))
                     return out
                 except Exception as e:
@@ -425,30 +447,76 @@ def _azure(texts: list[str], target: str, key: str, region: str) -> list[str]:
     return out
 
 
+def _tr_cache():
+    try:
+        if cfg.get("tr_cache") == "0":
+            return None
+        import trcache
+        return trcache.DbCache()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _glossary():
+    try:
+        import glossary
+        return glossary.store_for_scope()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _gemini_translate(texts, target, slots, hints=None, budgets=None):
     import geminitr
     res, info = geminitr.run(texts, target, slots, hints, budgets, env_get=lambda k: cfg.get(k) or "",
-                             system_prompt=dub_system_prompt(target), char_budget=char_budget, secret_get=cfg.secret)
+                             system_prompt=dub_system_prompt(target), char_budget=char_budget, secret_get=cfg.secret,
+                             cache=_tr_cache(), glossary=_glossary())
     label = (f"Gemini · {info['model']}" + (" + xulosa" if info.get("brief") else "")
+             + (f" + keshdan {info['cache_hits']}/{info['chunks']} bo'lak" if info.get("cache_hits") else "")
              + (f" + muharrir ({info['edits']} tuzatish)" if info["reviewed"] else ""))
     _note_translator(label)
     return res
 
 
 def _llm_translate(texts, target, slots, hints=None, budgets=None):
-    """TRANSLATOR_ORDER (standart: gemini,groq) bo'yicha LLM tarjimonlar; birinchi ishlagani qaytadi."""
-    order = [x.strip().lower() for x in (cfg.get("translator_order") or "gemini,groq").split(",") if x.strip()]
-    errors = []
-    for eng in order:
-        try:
-            if eng == "gemini":
-                return _gemini_translate(texts, target, slots, hints, budgets)
-            if eng == "groq":
-                return _groq_translate(texts, target, slots, hints=hints, budgets=budgets)
-        except Exception as e:
-            errors.append(f"{eng}: {type(e).__name__}: {str(e)[:120]}")
-            logging.warning("%s tarjimon ishlamadi: %s", eng, str(e)[:200])
-    raise RuntimeError("; ".join(errors) or "LLM tarjimon sozlanmagan")
+    """Provayder menejeri (provmgr) tartibi bo'yicha (translator_order, standart gemini,groq,cloudflare); birinchi ishlagani qaytadi."""
+    import provmgr
+    try:
+        return provmgr.call("translate", "translate", texts, target, slots, hints, budgets)
+    except provmgr.ChainError as e:
+        raise RuntimeError(("LLM tarjimon sozlanmagan: " if e.all_skipped else "") + str(e)) from e
+
+
+TR_QA_LAST: dict = {}
+
+
+def _qa_fix(texts, res, target, slots, hints, budgets):
+    """v6.9: tarjima sifat tekshiruvi (trqa): tushib qolgan / takrorlangan / tarjima qilinmagan satrlarni aniqlaydi va FAQAT shu satrlarni
+    bir marta qayta tarjima qiladi (yangi natija tekshiruvdan o'tsagina almashtiriladi). Xatoda asl natija saqlanadi."""
+    global TR_QA_LAST
+    try:
+        if cfg.get("tr_qa") == "0":
+            return res
+        import trqa
+        rep = trqa.check(texts, [r[0] for r in res], budgets)
+        TR_QA_LAST = {"counts": rep["counts"], "issue_rate": rep["issue_rate"], "n": rep["n"], "retried": 0, "fixed": 0}
+        bad = trqa.flagged(rep)
+        if not bad or len(bad) > max(3, int(len(texts) * 0.4)):
+            return res
+        sub = [texts[i] for i in bad]
+        sl = [slots[i] for i in bad] if slots else None
+        hs = [hints[i] for i in bad] if hints else None
+        bg = [budgets[i] for i in bad] if budgets else None
+        new = _llm_translate(sub, target, sl, hints=hs, budgets=bg)
+        res = list(res)
+        TR_QA_LAST["retried"] = len(bad)
+        for i, r in zip(bad, new):
+            if r and r[0] and not trqa.flagged(trqa.check([texts[i]], [r[0]], [budgets[i]] if budgets else None)):
+                res[i] = (r[0], res[i][1], res[i][2])       # jins/spiker belgisi birinchi (kontekstli) natijadan saqlanadi
+                TR_QA_LAST["fixed"] += 1
+        logging.info("tarjima QA: %s, qayta urinildi=%d, tuzatildi=%d", rep["counts"], TR_QA_LAST["retried"], TR_QA_LAST["fixed"])
+    except Exception:  # noqa: BLE001  (QA hech qachon dublyajni to'xtatmasin)
+        logging.warning("tarjima QA ishlamadi", exc_info=True)
+    return res
 
 
 def translate_with_speakers(
@@ -463,6 +531,7 @@ def translate_with_speakers(
         return [], [], []
     try:
         res = _llm_translate(texts, target, slots, hints=hints, budgets=budgets)
+        res = _qa_fix(texts, res, target, slots, hints, budgets)
         return (
             [r or t for (r, _, _), t in zip(res, texts)],
             [g for _, g, _ in res],
@@ -1028,6 +1097,9 @@ def _write_silence_wav(path: Path, dur_s: float):
 FIT_SPEEDUP = 1.30       # odatiy eng katta tezlatish (undan tezi robotga o'xshaydi)
 FIT_SPEEDUP_MAX = 1.55   # faqat qator juda uzun bo'lib qolganda
 FIT_OVERRUN = 0.30       # slotdan oshish mumkin bo'lgan vaqt (soniya): keyingi qator biroz kechikadi, so'z kesilmaydi
+FIT_OVERRUN_HARD = 1.2   # v6.9: tezlatish yetmasa ham nutq shu vaqtgacha KESILMAYDI (avval ~FIT_SPEEDUP_MAX dan keyin 17-36% kesilar edi)
+CLIP_TARGET_DB = -21.0   # v6.9: faol nutq RMS maqsadi (dBFS); klip-klip baland/past sakrashlarni kamaytiradi
+FIT_LOG: list = []       # har klip uchun tezlatish/oshish/kesilish yozuvi (diagnostika: fit_report())
 
 
 def fit_clip(mp3: Path | None, speech_dur: float, max_slot: float, wd: Path, i: int) -> Path:
@@ -1076,10 +1148,22 @@ def _fit_clip_impl(mp3: Path | None, speech_dur: float, max_slot: float, wd: Pat
         if dur / factor > soft_limit:
             factor = min(dur / soft_limit, FIT_SPEEDUP_MAX)  # favqulodda holat
         limit = soft_limit
+    cut_pct = 0.0
+    if dur / factor > limit:
+        # v6.9: tezlatish chegarasiga yetdik. Nutqni kesmaymiz: oshishga ruxsat (keyingi klip build_track'da siljiydi), faqat juda uzun bo'lsa kesiladi.
+        extended = min(dur / factor + 0.05, hard_limit + FIT_OVERRUN_HARD)
+        if extended > limit:
+            limit = extended
+        if dur / factor > limit:
+            cut_pct = round(100 * (1 - limit * factor / dur), 1)
+    FIT_LOG.append({"i": i, "dur": round(dur, 2), "slot": round(hard_limit, 2), "factor": round(factor, 2),
+                    "over_s": round(max(0.0, min(dur / factor, limit) - hard_limit), 2), "cut_pct": cut_pct})
+    del FIT_LOG[:-500]
     fade_out = ""
     eff_dur = min(dur / factor, limit)
     if eff_dur > 0.08:
-        fade_out = f"afade=t=out:st={max(eff_dur - 0.03, 0):.3f}:d=0.03"
+        fd = 0.12 if cut_pct else 0.03          # kesilgan bo'lsa yumshoqroq so'ndirish ("tiq" o'rniga)
+        fade_out = f"afade=t=out:st={max(eff_dur - fd, 0):.3f}:d={fd}"
     fade_in = "afade=t=in:d=0.008"            # klip boshidagi "tiq" (click) ni yo'qotadi
 
     def render(stretch: str) -> None:
@@ -1087,8 +1171,57 @@ def _fit_clip_impl(mp3: Path | None, speech_dur: float, max_slot: float, wd: Pat
         run(["ffmpeg", "-y", "-i", str(src), "-ar", str(SR), "-ac", "1", "-filter:a", ",".join(filters),
              "-t", f"{limit:.3f}", str(out)])
 
+    try:
+        return _render_stretch(render, factor, out)
+    finally:
+        _normalize_clip(out)
+
+
+def _normalize_clip(path: Path) -> None:
+    """Klip faol nutq RMS ni CLIP_TARGET_DB ga yaqinlashtiradi (±6 dB, cho'qqi ≤0.89). Xatoda klip o'zgarmaydi. clip_norm=0 — o'chiq."""
+    if cfg.get("clip_norm") == "0":
+        return
+    try:
+        import numpy as np
+        with wave.open(str(path), "rb") as r:
+            if r.getsampwidth() != 2 or r.getnchannels() != 1:
+                return
+            params = r.getparams()
+            x = np.frombuffer(r.readframes(r.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+        fr = 480
+        n = len(x) // fr
+        if n < 6:
+            return
+        e = np.sqrt(np.mean(x[:n * fr].reshape(n, fr) ** 2, axis=1))
+        act = e > 10 ** (-45 / 20)
+        if act.sum() < 5:
+            return
+        cur = 20 * np.log10(np.sqrt(np.mean(e[act] ** 2)) + 1e-9)
+        peak = float(np.max(np.abs(x)))
+        gain = max(-6.0, min(6.0, CLIP_TARGET_DB - cur))
+        if peak > 0:
+            gain = min(gain, 20 * np.log10(0.89 / peak))
+        if abs(gain) < 0.5:
+            return
+        y = np.clip(x * 10 ** (gain / 20), -1.0, 1.0)
+        with wave.open(str(path), "wb") as w:
+            w.setparams(params)
+            w.writeframes((y * 32767).astype("<i2").tobytes())
+    except Exception:  # noqa: BLE001
+        logging.warning("klip balandligi me'yorlanmadi", exc_info=True)
+
+
+def fit_report() -> dict:
+    """So'nggi klip moslashtirish statistikasi (admin diagnostikasi): tezlatilgan/oshgan/kesilgan klip soni."""
+    rows = list(FIT_LOG)
+    return {"clips": len(rows), "sped_up": sum(r["factor"] > 1.03 for r in rows), "over_slot": sum(r["over_s"] > 0.05 for r in rows),
+            "cut": sum(r["cut_pct"] > 0 for r in rows), "max_factor": max((r["factor"] for r in rows), default=1.0),
+            "max_over_s": max((r["over_s"] for r in rows), default=0.0)}
+
+
+def _render_stretch(render, factor, out):
     if factor > 1.03:
-        # rubberband (formantni saqlaydi) atempo'dan toza eshitiladi (titrash/"suvli" ovoz kamayadi); yo'q bo'lsa atempo
+        # rubberband formantni saqlaydi. v6.9 audit: titrash (flutter) bo'yicha atempo bilan farqi O'LCHANMADI (median nisbat ~1.0, n=10); yo'q bo'lsa atempo
         if _has_rubberband():
             try:
                 render(f"rubberband=tempo={factor:.4f}:formant=preserved:transients=smooth")
@@ -1263,7 +1396,7 @@ def mux(
                 "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,asplit=2[dub][sc];"
                 f"[2:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={min(1.5, _bg_level() * 1.4):.2f}[bg_in];"
                 "[bg_in][sc]sidechaincompress=threshold=0.03:ratio=3:attack=40:release=350:makeup=1[bg];"
-                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]"
+                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a]"
             )
         else:
             fc = build_vocal_remove_filter(
@@ -1278,7 +1411,7 @@ def mux(
     else:
         run(base + [
             "-filter_complex",
-            "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95[a]",
+            "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95:level=0[a]",
             "-map", "0:v:0", "-map", "[a]",
         ] + tail)
 
@@ -1292,11 +1425,17 @@ def dub(
     workdir: str,
     on_stage: Callable[[str], None] | None = None,
     voice_scope: str = "",
+    episode: int = 0,
 ) -> str:
     """Bulut dublyaj konveyerini ishga tushiradi. voice_scope: personaj ovozlari doimiy saqlanadigan doira (masalan series:12)."""
     if target not in VOICES:
         raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {target}")
-    if not cfg.get("groq_api_key"):
+    try:
+        import glossary
+        glossary.scope_var.set(voice_scope or "")
+    except Exception:  # noqa: BLE001
+        pass
+    if not stt_available():
         raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)")
     media = probe_media(video)
     total_s = media["dur"]
@@ -1313,7 +1452,13 @@ def dub(
 
     if on_stage:
         on_stage("stt")
-    segments = transcribe(mp3)
+    import stagecache
+    _ck = stagecache.file_key(mp3)
+    _use_ck = cfg.get("stage_checkpoints") != "0"
+    _raw, _hit = stagecache.cached("stt", _ck, lambda: [list(s) for s in transcribe(mp3)], _use_ck)
+    segments = [(float(a), float(b), str(t)) for a, b, t in _raw]
+    if _hit:
+        logging.info("STT bosqichi checkpoint'dan tiklandi (API chaqirilmadi)")
     if not segments:
         raise RuntimeError("Nutq topilmadi")
 
@@ -1343,9 +1488,14 @@ def dub(
 
     if on_stage:
         on_stage("tr")
-    texts, llm_genders, llm_speakers = translate_with_speakers(
-        [t for _, _, t in segments], target, speech_durs, hints=hints, budgets=budgets,
-    )
+    _tls.translator = ""
+    _tr_in = [t for _, _, t in segments]
+    _tr, _ = stagecache.cached(
+        "tr", stagecache.file_key(mp3, {"t": _tr_in, "target": target, "sd": [round(x, 2) for x in speech_durs],
+                                         "h": [(h[0], round(h[1] or 0)) for h in hints]}),
+        lambda: [list(x) for x in translate_with_speakers(_tr_in, target, speech_durs, hints=hints, budgets=budgets)], _use_ck,
+        accept=lambda _r: not (getattr(_tls, "translator", "") or "").startswith(("Azure", "Google", "Cloudflare m2m100")))
+    texts, llm_genders, llm_speakers = _tr[0], _tr[1], _tr[2]
     texts = shorten_long_lines(texts, budgets, target)
     try:                                           # v6.7: bo'sh/qilinmagan/takroriy tarjimani tayyor deb belgilamaslik
         if cfg.get("qc_enabled") != "0":
@@ -1367,7 +1517,7 @@ def dub(
     try:
         import tts_bridge
         mp3s = tts_bridge.synthesize(texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
-                                     target=target, wd=wd, scope=voice_scope, timbres=timbres, embeds=embeds)
+                                     target=target, wd=wd, scope=voice_scope, timbres=timbres, embeds=embeds, episode=int(episode or 0))
     except Exception:
         logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
         mp3s = None
@@ -1400,6 +1550,10 @@ def dub(
             range(len(segments)),
         ))
 
+    try:
+        logging.info("klip moslashtirish: %s", fit_report())
+    except Exception:  # noqa: BLE001
+        pass
     track = str(wd / "dub.wav")
     build_track([s for s, _, _ in segments], clips, total_s, track)
     mux(

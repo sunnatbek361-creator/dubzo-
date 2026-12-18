@@ -110,6 +110,12 @@ class CharacterTests(unittest.TestCase):
         self.assertIn("birlashtirildi", ch.merge(cid, nid))
         self.assertEqual(len(ch.history(nid)["appearances"]), n_app)             # tarix dst ga ko'chdi
 
+    def test_low_confidence_or_neutral_requires_admin_even_in_first_episode(self):
+        r = ch.resolve(self.sid, {"A": P("neutral", .8, 250, 600, 30), "B": P("male", .3, 120, 520, 30), "C": P("male", .9, 90, 505, 30)}, 1)
+        self.assertEqual(ch.get(r["A"])["needs_review"], 1)
+        self.assertEqual(ch.get(r["B"])["needs_review"], 1)
+        self.assertEqual(ch.get(r["C"])["needs_review"], 0)             # ishonchli erkak ovozi — tasdiqsiz
+
     def test_short_speech_is_uncertain(self):
         cid = ch.resolve(self.sid, {"S1": P("male", .2, 110, 500, 1.0)}, 1)["S1"]
         self.assertEqual(ch.get(cid)["speaker_uncertain"], 1)

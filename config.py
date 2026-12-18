@@ -43,6 +43,9 @@ DEFAULTS = {
     "el_clone": "1",              # 1 = personaj ovozini klonlash, 0 = faqat tayyor ovozlar (cast)
     "el_voices_male": "", "el_voices_female": "",   # ElevenLabs voice_id lar (vergul bilan): personajlar ovozi
     "max_upload_mb": "3000",
+    "tr_qa": "1",                # 1 = v6.9 tarjima QA (tushib qolgan/takror/tarjima qilinmagan satrlarni bir marta qayta tarjima qilish)
+    "clip_norm": "1",            # 1 = v6.9 har TTS klipining nutq balandligini bir xillashtirish (-21 dBFS)
+    "tr_cache": "1",             # 1 = tarjima keshi (bir xil bo'lak qayta tarjima qilinmaydi, xatodan keyin davom etadi)
     "qc_enabled": "1",           # 1 = tayyor dublyaj/tarjima avtomatik sifat nazoratidan o'tadi (qc.py); 0 = o'chiq
     "sponsor_skip_after": "5",   # sponsor videoni necha soniyadan keyin o'tkazib yuborish mumkin (0-120); yangi sponsor slotlari uchun
     "gate_on": "0", "gate_channel": "", "gate_methods": "pay,sub,ad",   # ko'rish eshigi: Premium | kanalga obuna | reklama
@@ -51,7 +54,7 @@ DEFAULTS = {
     "store_compress": "1",        # 1 = saqlanadigan videolar 720p/CRF27 ga siqiladi (joy tejash)
     "video_delivery": "app",      # app = oddiy foydalanuvchiga video FAQAT Mini App'da; both = chatga ham yuboriladi (admin doim ikkalasini oladi)
     "dub_workers": "3",                  # bir vaqtda nechta video ishlanadi (1-8)
-    "translator_order": "gemini,groq", "bg_level": "0.6", "gemini_gender": "1", "bg_method": "keep",   # LLM tarjimon tartibi
+    "translator_order": "gemini,groq,cloudflare", "cloudflare_enabled": "1", "stage_checkpoints": "1", "global_daily_cap": "50", "daily_cap_admin_exempt": "1", "dyn_concurrency": "1", "min_free_mb": "600", "cloudflare_stt_chunk": "60", "stt_order": "groq,cloudflare", "bg_level": "0.6", "gemini_gender": "1", "bg_method": "keep",   # LLM tarjimon tartibi
     "gemini_models": "gemini-pro-latest,gemini-2.5-pro,gemini-flash-latest,gemini-3.5-flash,gemini-2.5-flash", "gemini_review": "1", "gemini_max_concurrency": "3",
     "ad_slots": "[]",             # reklama joylari (JSON) — Mini App > Admin > Reklama
 }
@@ -63,7 +66,8 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review"}
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review",
+            "stt_order", "stage_checkpoints", "global_daily_cap", "daily_cap_admin_exempt", "dyn_concurrency", "min_free_mb", "cloudflare_enabled", "cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model", "cloudflare_stt_chunk"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 
 
@@ -293,7 +297,7 @@ def clean_setting(key: str, value: str) -> str:
         return str(f)
     if k == "bg_method" and v.lower() not in ("keep", "vocalcut"):
         raise ValueError("bg_method: keep | vocalcut")
-    if k in ("gate_on", "store_compress", "qc_enabled") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
+    if k in ("gate_on", "store_compress", "qc_enabled", "tr_cache", "tr_qa", "clip_norm") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
         raise ValueError(f"{k}: 0 yoki 1")
     if k == "sponsor_skip_after":
         if not v.isdigit() or not 0 <= int(v) <= 120:
@@ -310,8 +314,24 @@ def clean_setting(key: str, value: str) -> str:
         return v
     if k in ("gemini_gender", "gemini_review", "el_clone") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
         raise ValueError(f"{k}: 0 yoki 1")
+    if k in ("stage_checkpoints", "daily_cap_admin_exempt", "dyn_concurrency") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
+        raise ValueError(f"{k}: 0 yoki 1")
+    if k == "global_daily_cap" and (not v.isdigit() or int(v) > 100000):
+        raise ValueError("global_daily_cap: butun son (0 = cheklovsiz)")
+    if k == "min_free_mb" and (not v.isdigit() or not 100 <= int(v) <= 64000):
+        raise ValueError("min_free_mb: 100 dan 64000 gacha (MB)")
+    if k == "stt_order" and not re.fullmatch(r"[a-z0-9_,\s]{1,80}", v.lower()):
+        raise ValueError("stt_order: masalan groq,cloudflare")
     if k == "translator_order" and not re.fullmatch(r"[a-z0-9_,\s]{1,80}", v.lower()):
         raise ValueError("translator_order: masalan gemini,azure,groq")
+    if k in ("cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model") and not re.fullmatch(r"@(?:cf|hf)/(?!.*\.\.)[A-Za-z0-9._\-]+/[A-Za-z0-9._\-]+", v):
+        raise ValueError(f"{k}: masalan @cf/meta/llama-3.3-70b-instruct-fp8-fast")
+    if k == "cloudflare_enabled" and v.lower() not in ("0", "1", "on", "off", "true", "false"):
+        raise ValueError("cloudflare_enabled: 0 yoki 1")
+    if k == "cloudflare_stt_chunk":
+        if not v.isdigit() or not 15 <= int(v) <= 300:
+            raise ValueError("cloudflare_stt_chunk: 15 dan 300 gacha (soniya)")
+        return v
     if k == "gemini_models" and not re.fullmatch(r"[A-Za-z0-9._,\-\s]{1,200}", v):
         raise ValueError("gemini_models: model nomlari vergul bilan")
     if k in ("tts_priority", "tts_mode") and not re.fullmatch(r"[A-Za-z0-9_,\-\s]{1,80}", v):

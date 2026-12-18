@@ -419,3 +419,134 @@ async def cmd_provtest(m: Message, command: CommandObject):
         await m.answer(f"✅ Endpoint javob berdi ({ctype or '?'}, {len(body)} bayt). Kalitsiz tekshirildi.")
     except Exception as e:  # noqa: BLE001
         await m.answer(f"❌ {type(e).__name__}: {str(e)[:100]}")
+
+
+# ---------- v6.7: serial lug'ati (ism/atama imlosi qismlar orasida bir xil) ----------
+@router.message(Command("gloss"))
+async def cmd_gloss(m: Message, command: CommandObject):
+    """/gloss <serial_id> — lug'at ro'yxati · /gloss <serial_id> Asl nom = O'zbekcha imlo — qo'shish/qulflash · /gloss <serial_id> del Asl nom"""
+    import glossary
+    a = (command.args or "").strip()
+    sid, _, rest = a.partition(" ")
+    if not sid.isdigit():
+        return await m.answer("/gloss <serial_id> · /gloss <serial_id> Zhang Wei = Chjan Vey · /gloss <serial_id> del Zhang Wei")
+    scope = f"series:{int(sid)}"
+    rest = rest.strip()
+    if rest.lower().startswith("del "):
+        return await m.answer("🗑" if glossary.delete_term(scope, rest[4:]) else "❌ Topilmadi")
+    if "=" in rest:
+        src, _, uz = rest.partition("=")
+        if not src.strip() or not uz.strip():
+            return await m.answer("❌ Shakl: Asl = Uzbekcha")
+        glossary.set_term(scope, src.strip(), uz.strip())
+        return await m.answer("✅ Saqlandi va qulflandi (keyingi qismlarda ham shu imlo).")
+    rows = glossary.Store(scope).load()
+    await m.answer("\n".join(f"{g['src']} → {html.escape(g['uz'])}" for g in rows[:80]) or "Lug'at bo'sh (birinchi tarjimadan keyin to'ladi).")
+
+
+# ---------- v6.8: Cloudflare Workers AI (API provayder; token faqat Railway Variables / /importkeys) ----------
+@router.message(Command("cf", "cloudflare"))
+async def cmd_cf(m: Message, command: CommandObject):
+    """/cf — holat · /cf test — kichik haqiqiy so'rov · /cf model [llm|stt|mt] <@cf/...> · /cf on|off"""
+    import asyncio as _a
+
+    import cfai
+    import db
+    from config import clean_setting
+    args = (command.args or "").split()
+    sub = args[0].lower() if args else "status"
+    if sub == "test":
+        r = await _a.to_thread(cfai.self_test)
+        v = r.get("verify") or {}
+        vline = ""
+        if v:
+            vline = ("🔑 Token: " + ("faol (" + html.escape(str(v.get("scope", ""))) + ")" if v.get("ok") else "tekshiruv muvaffaqiyatsiz — " + html.escape(str(v.get("detail", "")))) + "\n")
+        if r["ok"]:
+            return await m.answer(f"{vline}✅ Cloudflare Workers AI haqiqiy javob berdi ({r['ms']} ms, javob: {html.escape(r.get('sample', ''))}). "
+                                  f"Model: {html.escape(cfai.models()['llm'])}", parse_mode="HTML")
+        return await m.answer(f"{vline}❌ {r['kind']}: {html.escape(r['hint'])}\n<code>{html.escape(r.get('detail', ''))}</code>", parse_mode="HTML")
+    if sub in ("on", "off"):
+        db.set_setting("cloudflare_enabled", "1" if sub == "on" else "0")
+        return await m.answer("✅ " + ("yoqildi" if sub == "on" else "o'chirildi"))
+    if sub == "model":
+        names = {"llm": "cloudflare_ai_model", "stt": "cloudflare_stt_model", "mt": "cloudflare_mt_model"}
+        if len(args) == 2:
+            args = [args[0], "llm", args[1]]
+        if len(args) != 3 or args[1].lower() not in names:
+            return await m.answer("Foydalanish: /cf model [llm|stt|mt] @cf/meta/llama-3.3-70b-instruct-fp8-fast")
+        try:
+            val = clean_setting(names[args[1].lower()], args[2])
+        except ValueError as e:
+            return await m.answer(f"❌ {e}")
+        db.set_setting(names[args[1].lower()], val)
+        return await m.answer(f"✅ {args[1].lower()} modeli: <code>{html.escape(val)}</code>", parse_mode="HTML")
+    s = cfai.status()
+    icon = {"ENABLED": "🟢", "COOLDOWN": "🟡", "DISABLED": "⚪"}[s["state"]]
+    mo = s["models"]
+    lines = [f"{icon} Cloudflare Workers AI: <b>{s['state']}</b>" + (f" — {html.escape(s['reason'])}" if s["reason"] else ""),
+             f"Token: {'bor' if s['token_set'] else 'yo‘q'} · Account ID: {'bor' if s['account_set'] else 'yo‘q'}",
+             f"Matn: <code>{html.escape(mo['llm'])}</code>", f"STT: <code>{html.escape(mo['stt'])}</code>", f"MT: <code>{html.escape(mo['mt'])}</code>",
+             f"So'rovlar: {s['calls']} (muvaffaqiyatli {s['ok']}, keshdan {s['cache_hits']}, qayta urinish {s['retries']}) · o'rtacha {s['avg_ms']} ms"]
+    if s["errors"]:
+        lines.append("Xatolar: " + ", ".join(f"{k}={v}" for k, v in s["errors"].items()))
+    if s["last_error"]:
+        lines.append(f"Oxirgi xato: <code>{html.escape(s['last_error'])}</code>")
+    lines.append("\nTo'ldirish: Railway Variables → CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (chatga token yubormang; /importkeys ham mumkin).")
+    await m.answer("\n".join(lines), parse_mode="HTML")
+
+
+# ---------- v6.8: Provider Manager (Gemini / Groq / Cloudflare / plaginlar) ----------
+@router.message(Command("prov"))
+async def cmd_prov(m: Message, command: CommandObject):
+    """/prov — holat · /prov test <nom> · /prov on|off <nom> · /prov prio translate|stt a,b,c · /prov reset <nom>"""
+    import asyncio as _a
+
+    import provmgr
+    args = (command.args or "").split()
+    sub = args[0].lower() if args else "status"
+    try:
+        if sub == "test" and len(args) == 2:
+            r = await _a.to_thread(provmgr.test, args[1].lower())
+            return await m.answer(("✅ " if r.get("ok") else "❌ ") + f"{html.escape(args[1])}: {html.escape(str(r.get('detail') or 'OK'))}"
+                                  + (" · haqiqiy tarmoq tekshiruvi" if r.get("real") else " · faqat konfiguratsiya (tarmoqsiz)"), parse_mode="HTML")
+        if sub in ("on", "off") and len(args) == 2:
+            provmgr.set_on(args[1].lower(), sub == "on")
+            provmgr.reset_provider(args[1].lower())
+            return await m.answer(f"✅ {html.escape(args[1])} {'yoqildi' if sub == 'on' else 'o‘chirildi'}", parse_mode="HTML")
+        if sub == "prio" and len(args) == 3:
+            provmgr.set_order(args[1].lower(), [x.strip().lower() for x in args[2].split(",") if x.strip()])
+            return await m.answer("✅ Tartib: " + " → ".join(provmgr.order(args[1].lower())))
+        if sub == "reset" and len(args) == 2:
+            provmgr.reset_provider(args[1].lower())
+            return await m.answer("✅ breaker/cooldown tozalandi")
+    except (ValueError, KeyError) as e:
+        return await m.answer(f"❌ {html.escape(str(e))}", parse_mode="HTML")
+    await m.answer(provmgr.report()[:3900] + "\n\nBuyruqlar: /prov test|on|off|reset <nom> · /prov prio translate|stt a,b,c")
+
+
+# ---------- v6.8: kunlik limit va resurslar ----------
+@router.message(Command("cap", "capacity"))
+async def cmd_cap(m: Message, command: CommandObject):
+    """/cap — bugungi qabul/limit, resurslar, parallellik · /cap set <son> (0 = cheklovsiz)"""
+    import asyncio as _a
+
+    import capacity
+    import config as cfg
+    import db
+    import jobs
+    args = (command.args or "").split()
+    if len(args) == 2 and args[0] == "set":
+        try:
+            db.set_setting("global_daily_cap", cfg.clean_setting("global_daily_cap", args[1]))
+        except ValueError as e:
+            return await m.answer(f"❌ {e}")
+    s = capacity.snapshot()
+    r = await _a.to_thread(capacity.resources)
+    mx = jobs.worker_count(cfg.get("dub_workers"))
+    al = capacity.allowed_workers(mx, r)
+    h, mi = divmod(s["resets_in_s"] // 60, 60)
+    await m.answer(
+        f"📅 {s['day']} ({s['tz']}): qabul qilindi {s['used']}/{s['limit'] or '∞'}" + (f", qoldi {s['left']}" if s["left"] is not None else "") +
+        f" · yangilanishga {h} soat {mi} daq\n"
+        f"⚙️ Parallel: ruxsat {al}/{mx} (dinamik: {'yoqilgan' if cfg.get('dyn_concurrency') != '0' else 'o‘chiq'})\n"
+        f"🖥 RAM bo'sh {r['mem_free_mb']} MB ({r['mem_used_pct']}% band, {r['source']}) · CPU {r['cpu_pct']}% · load/yadro {r['load_per_core']}")
