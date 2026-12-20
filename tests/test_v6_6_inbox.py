@@ -83,7 +83,7 @@ class InboxTests(unittest.TestCase):
         self.assertIsNotNone(re.search(r'startswith\("inbox "\)', src))
         adm = open(os.path.join(ROOT, "admin.py"), encoding="utf-8").read()
         self.assertIn("async def inbox_upload", adm)
-        self.assertIn("20 * 1024 * 1024", adm)
+        self.assertNotIn("20 * 1024 * 1024", adm)   # v6.10: botning o'z 20 MB cheklovi olib tashlangan
 
 
 if __name__ == "__main__":

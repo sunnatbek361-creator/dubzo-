@@ -126,15 +126,10 @@ class TTSManager:
 
     def _candidates(self, info: SpeakerInfo, language: str, est: int, used: dict, key: str = "",
                     avoid: frozenset = frozenset()) -> list[VoiceRef]:
+        import voicepick
         min_conf = self.env.float("tts_gender_min_conf", 0.6)
-        g = info.gender if info.gender in ("male", "female") else None
         neutral_first = self.env.flag("tts_low_conf_neutral", False)
-        if g and (info.confidence >= min_conf or not neutral_first):
-            prefs = [g, "neutral"]                 # eng ehtimoliy tembr avval (erkak qatorga ayol ovozi tushmasin)
-        elif g:
-            prefs = ["neutral", g]                 # TTS_LOW_CONF_NEUTRAL=1: ishonch past bo'lsa avval neytral
-        else:
-            prefs = ["neutral", "male", "female"]  # jins umuman noma'lum
+        prefs = voicepick.preferences(info, min_conf, neutral_first, (self.env.get("tts_uncertain_policy", voicepick.NEUTRAL_ONLY) or voicepick.NEUTRAL_ONLY).lower())
         order = self.families_order(language)
         out: list[VoiceRef] = []
         seen: set[str] = set()
@@ -165,6 +160,7 @@ class TTSManager:
         return out
 
     def plan(self, scope: str, speakers: dict[str, SpeakerInfo], language: str, est: dict[str, int]) -> dict[str, list[VoiceRef]]:
+        import voicepick
         used: dict[tuple[str, str], int] = {}
         plans: dict[str, list[VoiceRef]] = {}
         taken: dict[str, str] = {}            # voice_id -> speaker (shu serial ichida band ovozlar)
@@ -178,16 +174,36 @@ class TTSManager:
             cands = self._candidates(info, language, est.get(sp, 0), used, f"{scope}|{sp}", avoid)
             b = self.bindings.get(scope, sp) if scope else None
             bound = self.find_voice(b.voice_ref, language) if b else None
-            if b is not None and bound is None and b.source == "auto":
+            if b is not None and bound is None and b.source in ("auto", "provisional"):
                 b = None                      # avtomatik bog'lama eskirgan (provayder/ovoz endi yo'q): qayta bog'laymiz
-            if bound and not self.provider_state(self.providers[bound.provider], language, est.get(sp, 0)):
-                cands = [bound] + [c for c in cands if c.provider != bound.provider]
+            confirmed = voicepick.is_confirmed(b)
+            if b is not None and not confirmed and voicepick.gender_conflict(info, b.gender):
+                bound, confirmed, b = None, False, None   # tasdiqlanmagan bog'lamaga ZID yangi dalil — qayta bog'lanadi. v6.11: TASDIQLANGAN (admin/auto_verified/locked) dub ovoz manba ovozi o'zgarsa ham saqlanadi
+            stale = (bound is not None and not confirmed and getattr(info, "verdict", "") in ("male", "female") and bound.gender != info.verdict)
+            if bound is not None and not confirmed and (voicepick.gender_conflict(info, bound.gender) or stale):
+                bound, confirmed = None, False   # yangi ishonchli dalil bog'langan ovozga ZID: admin bo'lmasa qayta bog'lanadi
+                b = None
+            avail = bound is not None and not self.provider_state(self.providers[bound.provider], language, est.get(sp, 0))
+            if avail:
+                rest = [c for c in cands if c.provider != bound.provider]
+                if confirmed:
+                    rest = [c for c in rest if voicepick.fallback_ok(c.gender, bound.gender, info)]
+                cands = [bound] + rest
+            elif confirmed:                   # tasdiqlangan ovoz hozir mavjud emas: zaxira faqat shu jinsda; bog'lama O'ZGARMAYDI
+                cands = [c for c in cands if voicepick.fallback_ok(c.gender, b.gender, info)]
             if cands:
                 taken[cands[0].voice_id] = sp
                 fam = self.providers[cands[0].provider].family
                 used[(fam, cands[0].gender)] = used.get((fam, cands[0].gender), 0) + 1
-                if scope and b is None:
-                    self.bindings.set(Binding(scope, sp, cands[0].ref, cands[0].gender, info.confidence, "auto"))
+                if scope:
+                    pend = bool(getattr(info, "pending", False))
+                    if b is None:
+                        # v6.10: vaqtinchalik (pending) personaj ham bir xil ovozda qoladi ('provisional' — TASDIQLANMAGAN, is_confirmed=False);
+                        # ishonchli verdict ZID kelsa yoki tasdiqlansa qayta bog'lanadi. Aks holda har qismda ovoz aylanib ketardi.
+                        src = "provisional" if pend else voicepick.binding_source(info, cands[0].gender)
+                        self.bindings.set(Binding(scope, sp, cands[0].ref, cands[0].gender, info.confidence, src))
+                    elif b.source in ("auto", "provisional") and not pend and voicepick.binding_source(info, cands[0].gender) == "auto_verified" and cands[0].ref == b.voice_ref:
+                        self.bindings.set(Binding(scope, sp, b.voice_ref, b.gender, info.confidence, "auto_verified"))
             plans[sp] = cands
         return plans
 

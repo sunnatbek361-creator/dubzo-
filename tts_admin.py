@@ -241,10 +241,13 @@ async def cmd_characters(m: Message, command: CommandObject):
         flag = ((" ✅admin" if r["approved_by_admin"] else "") + (" 🔒" if r.get("admin_locked") else "")
                 + (" ⚠️tasdiq kerak" if r["needs_review"] else "") + (" ❔speaker_uncertain" if r.get("speaker_uncertain") else ""))
         out.append(f"c{r['character_id']} · {html.escape(r['character_name'])} · {r['voice_gender']} · "
-                   f"F0≈{r['f0']:.0f} · {html.escape(v)}{flag}")
+                   f"F0≈{r['f0']:.0f} · {html.escape(v)}{flag}"
+                   + (f" · manba jinsi: {r.get('gender_status') or 'uncertain'}" if r.get("gender_status") else "")
+                   + (f" · ovoz manbai: {r['voice_assignment_source']}" if r.get("voice_assignment_source") else "")
+                   + (" 🔐voice_lock" if r.get("voice_lock") else ""))
         if r["note"] and r["needs_review"]:
             out.append("   ↳ " + html.escape(r["note"]))
-    out.append("\n/charvoice c<ID> REF · /charname c<ID> NOM · /charapprove c<ID> · /charmerge c<ID> c<ID> · /charlock c<ID> [off] · /charsplit c<ID> · /charhist c<ID>")
+    out.append("\n/charvoice c<ID> REF · /charname c<ID> NOM · /charapprove c<ID> · /charmerge c<ID> c<ID> · /charlock c<ID> [off] · /charsplit c<ID> · /charhist c<ID> · /charwhy c<ID> · /charsuggest <serial_id>")
     await m.answer("\n".join(out), parse_mode="HTML")
 
 
@@ -310,6 +313,39 @@ async def cmd_charsplit(m: Message, command: CommandObject):
     import characters
     cid = _cid((command.args or "").strip())
     await m.answer(characters.split(cid) if cid else "/charsplit c<ID> — noto'g'ri birlashgan personajni ajratish")
+
+
+@router.message(Command("charwhy"))
+async def cmd_charwhy(m: Message, command: CommandObject):
+    """v6.11: personaj nega MATCH/NEW/UNCERTAIN bo'ldi (dalillar) va 6 maydon (character_id, manba profili, jins holati, dub ovoz, qulf, manba)."""
+    import json
+    import characters
+    import dubvoice
+    cid = _cid((command.args or "").strip())
+    r = characters.get(cid) if cid else None
+    if not r:
+        return await m.answer("/charwhy c<ID>")
+    try:
+        dec = json.loads(r.get("crossid_json") or "{}")
+    except ValueError:
+        dec = {}
+    rec = dubvoice.record(cid)
+    txt = [f"🔎 c{cid}: {dec.get('kind', '—')} (ball {dec.get('score', 0)})", "sabab: " + html.escape("; ".join(dec.get("reasons", [])) or "—"),
+           "dalillar: " + html.escape(json.dumps(dec.get("evidence", {}), ensure_ascii=False)),
+           "yozuv: " + html.escape(json.dumps(rec, ensure_ascii=False))]
+    await m.answer("\n".join(txt), parse_mode="HTML")
+
+
+@router.message(Command("charsuggest"))
+async def cmd_charsuggest(m: Message, command: CommandObject):
+    import characters
+    a = (command.args or "").strip()
+    if not a.isdigit():
+        return await m.answer("/charsuggest <serial_id> — 'ehtimol bir xil' personajlar (tasdiqlash: /charmerge c<MANBA> c<MAQSAD>)")
+    sg = characters.suggestions(int(a))
+    if not sg:
+        return await m.answer("Taklif yo'q.")
+    await m.answer("\n".join(f"c{x['character']} ≈ c{x['probably']}: " + html.escape("; ".join(x["reasons"])) for x in sg[:30]), parse_mode="HTML")
 
 
 @router.message(Command("charhist"))

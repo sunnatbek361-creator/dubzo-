@@ -1,0 +1,425 @@
+[
+ {
+  "mode": "seq1",
+  "videos": 1,
+  "unique_real_files": 6,
+  "audio_minutes": 0.6,
+  "wall_s": 0.49,
+  "cpu_s": 0.48,
+  "s_per_video": 0.489,
+  "videos_per_min": 122.7,
+  "peak_rss_mb": 59.2,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.234,
+   "speakers+verdicts": 0.247,
+   "profile": 0.008,
+   "total": 0.489
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.54,
+   1.42,
+   0.84,
+   1.27,
+   0.97,
+   0.83
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "par",
+  "videos": 1,
+  "unique_real_files": 6,
+  "audio_minutes": 0.6,
+  "wall_s": 0.67,
+  "cpu_s": 0.73,
+  "s_per_video": 0.668,
+  "videos_per_min": 89.8,
+  "peak_rss_mb": 67.8,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.259,
+   "speakers+verdicts": 0.402,
+   "profile": 0.007,
+   "total": 0.668
+  },
+  "workers_used_last": 2,
+  "extract_s_unique": [
+   0.41,
+   0.57,
+   0.53,
+   0.56,
+   0.82,
+   0.53
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "seq1",
+  "videos": 5,
+  "unique_real_files": 6,
+  "audio_minutes": 6.6,
+  "wall_s": 3.64,
+  "cpu_s": 3.63,
+  "s_per_video": 0.728,
+  "videos_per_min": 82.5,
+  "peak_rss_mb": 70.7,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.36,
+   "speakers+verdicts": 0.36,
+   "profile": 0.007,
+   "total": 0.727
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.37,
+   0.54,
+   0.58,
+   0.57,
+   1.08,
+   0.65
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "par",
+  "videos": 5,
+  "unique_real_files": 6,
+  "audio_minutes": 6.6,
+  "wall_s": 5.85,
+  "cpu_s": 6.33,
+  "s_per_video": 1.171,
+  "videos_per_min": 51.3,
+  "peak_rss_mb": 82.8,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.499,
+   "speakers+verdicts": 0.664,
+   "profile": 0.008,
+   "total": 1.171
+  },
+  "workers_used_last": 2,
+  "extract_s_unique": [
+   0.39,
+   0.61,
+   0.61,
+   0.62,
+   0.9,
+   0.62
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "conc2",
+  "videos": 5,
+  "unique_real_files": 6,
+  "audio_minutes": 6.6,
+  "wall_s": 5.59,
+  "cpu_s": 6.07,
+  "s_per_video": 1.118,
+  "videos_per_min": 53.7,
+  "peak_rss_mb": 90.8,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 1.076,
+   "speakers+verdicts": 1.017,
+   "profile": 0.01,
+   "total": 2.104
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.44,
+   0.63,
+   0.76,
+   0.81,
+   1.03,
+   0.6
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "seq1",
+  "videos": 10,
+  "unique_real_files": 6,
+  "audio_minutes": 12.0,
+  "wall_s": 6.4,
+  "cpu_s": 6.38,
+  "s_per_video": 0.64,
+  "videos_per_min": 93.8,
+  "peak_rss_mb": 70.7,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.309,
+   "speakers+verdicts": 0.326,
+   "profile": 0.005,
+   "total": 0.64
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.38,
+   0.58,
+   0.77,
+   0.63,
+   1.3,
+   0.65
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "par",
+  "videos": 10,
+  "unique_real_files": 6,
+  "audio_minutes": 12.0,
+  "wall_s": 12.74,
+  "cpu_s": 13.82,
+  "s_per_video": 1.274,
+  "videos_per_min": 47.1,
+  "peak_rss_mb": 82.8,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.544,
+   "speakers+verdicts": 0.724,
+   "profile": 0.007,
+   "total": 1.274
+  },
+  "workers_used_last": 2,
+  "extract_s_unique": [
+   0.34,
+   0.53,
+   0.57,
+   0.67,
+   0.98,
+   0.59
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "conc2",
+  "videos": 10,
+  "unique_real_files": 6,
+  "audio_minutes": 12.0,
+  "wall_s": 12.64,
+  "cpu_s": 13.8,
+  "s_per_video": 1.264,
+  "videos_per_min": 47.5,
+  "peak_rss_mb": 90.9,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 1.008,
+   "speakers+verdicts": 1.426,
+   "profile": 0.01,
+   "total": 2.444
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.39,
+   0.64,
+   0.69,
+   0.66,
+   0.92,
+   0.62
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "warm",
+  "videos": 10,
+  "unique_real_files": 6,
+  "audio_minutes": 12.0,
+  "wall_s": 10.87,
+  "cpu_s": 11.76,
+  "s_per_video": 1.087,
+  "videos_per_min": 55.2,
+  "peak_rss_mb": 84.9,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.479,
+   "speakers+verdicts": 0.601,
+   "profile": 0.007,
+   "total": 1.087
+  },
+  "workers_used_last": 2,
+  "warm_wall_s": 0.06,
+  "warm_s_per_video": 0.006,
+  "warm_cache_all_hit": true,
+  "extract_s_unique": [
+   0.51,
+   0.78,
+   0.79,
+   0.74,
+   1.12,
+   0.66
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "par",
+  "videos": 50,
+  "unique_real_files": 6,
+  "audio_minutes": 62.7,
+  "wall_s": 53.36,
+  "cpu_s": 57.87,
+  "s_per_video": 1.067,
+  "videos_per_min": 56.2,
+  "peak_rss_mb": 82.7,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.453,
+   "speakers+verdicts": 0.608,
+   "profile": 0.006,
+   "total": 1.067
+  },
+  "workers_used_last": 2,
+  "extract_s_unique": [
+   0.38,
+   0.58,
+   0.79,
+   0.84,
+   1.17,
+   0.8
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "seq1",
+  "videos": 50,
+  "unique_real_files": 6,
+  "audio_minutes": 62.7,
+  "wall_s": 31.04,
+  "cpu_s": 30.99,
+  "s_per_video": 0.621,
+  "videos_per_min": 96.6,
+  "peak_rss_mb": 70.6,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.3,
+   "speakers+verdicts": 0.315,
+   "profile": 0.006,
+   "total": 0.621
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.37,
+   0.54,
+   0.59,
+   0.56,
+   0.86,
+   0.51
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ },
+ {
+  "mode": "conc2",
+  "videos": 50,
+  "unique_real_files": 6,
+  "audio_minutes": 62.7,
+  "wall_s": 54.83,
+  "cpu_s": 60.44,
+  "s_per_video": 1.097,
+  "videos_per_min": 54.7,
+  "peak_rss_mb": 98.0,
+  "cores": 2,
+  "stage_mean_s": {
+   "segments": 0.985,
+   "speakers+verdicts": 1.194,
+   "profile": 0.009,
+   "total": 2.188
+  },
+  "workers_used_last": 1,
+  "extract_s_unique": [
+   0.37,
+   0.58,
+   0.67,
+   0.63,
+   0.97,
+   0.57
+  ],
+  "durations_s": [
+   35.3,
+   77.1,
+   67.0,
+   82.9,
+   133.4,
+   60.8
+  ]
+ }
+]

@@ -1,0 +1,95 @@
+{
+ "data": "SYNTHETIC \u2014 real audio EMAS",
+ "episodes": 6,
+ "appearances": 29,
+ "provisional_appearances": 17,
+ "characters_true": 6,
+ "cids_created": 16,
+ "truth_to_cids": {
+  "F1": [
+   1,
+   11,
+   13
+  ],
+  "F3_low": [
+   2,
+   5,
+   15
+  ],
+  "M3": [
+   3,
+   10,
+   14
+  ],
+  "M2_similar_to_M1": [
+   4,
+   7,
+   8
+  ],
+  "M1": [
+   6,
+   12,
+   16
+  ],
+  "F2": [
+   9
+  ]
+ },
+ "truths_with_single_id": 1,
+ "truths_seen": 6,
+ "wrong_merges(cid containing >1 true char)": [],
+ "voice_stability": {
+  "1": [
+   "edge:v_neutral0"
+  ],
+  "2": [
+   "edge:v_neutral1"
+  ],
+  "3": [
+   "edge:v_male0"
+  ],
+  "4": [
+   "edge:v_male1"
+  ],
+  "5": [
+   "edge:v_neutral0"
+  ],
+  "6": [
+   "edge:v_male0"
+  ],
+  "7": [
+   "edge:v_male2"
+  ],
+  "8": [
+   "edge:v_male1"
+  ],
+  "9": [
+   "edge:v_neutral2"
+  ],
+  "10": [
+   "edge:v_male0"
+  ],
+  "11": [
+   "edge:v_neutral1"
+  ],
+  "12": [
+   "edge:v_neutral0"
+  ],
+  "13": [
+   "edge:v_neutral2"
+  ],
+  "14": [
+   "edge:v_male1"
+  ],
+  "15": [
+   "edge:v_neutral1"
+  ],
+  "16": [
+   "edge:v_neutral0"
+  ]
+ },
+ "cids_with_more_than_one_voice": 0,
+ "cids_without_voice_in_some_episode": 0,
+ "tts_verify_same_voice_false_flag": "1/9",
+ "tts_verify_different_voice_flagged": "3/3"
+}

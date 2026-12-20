@@ -43,6 +43,13 @@ DEFAULTS = {
     "el_clone": "1",              # 1 = personaj ovozini klonlash, 0 = faqat tayyor ovozlar (cast)
     "el_voices_male": "", "el_voices_female": "",   # ElevenLabs voice_id lar (vergul bilan): personajlar ovozi
     "max_upload_mb": "3000",
+    "gender_policy": "zero_guess",   # v6.10: zero_guess = jins faqat gendercls verdicti (yoki admin) dan; legacy = v6.9 (F0/LLM/matn) xatti-harakati
+    "tts_uncertain_policy": "neutral_only",  # UNCERTAIN spiker: neutral_only = faqat neytral ovoz (yo'q bo'lsa dublyaj qilinmaydi) | allow_any (xavf)
+    "char_match_policy": "evidence",  # v6.11: evidence = ovoz + ovozdan MUSTAQIL tasdiq (kontekst/tarix) | strict = v6.10 (faqat tor ovoz moslik) | loose = v6.9 (admin xavfi)
+    "cross_video_policy": "strict",   # v6.11: strict = UNCERTAIN personaj eski ovozni OLMAYDI | inherit_probable = ehtimol bir xil personajning ovozi vaqtincha (tasdiqlanmagan) beriladi
+    "profile_cache": "1",             # v6.11: audio profil keshi (takroriy tahlil yo'q)
+    "profile_workers": "1",           # v6.11: parallel audio tahlil ishchilari. Standart 1: 2 yadroli o'lchovda (PERFORMANCE_REPORT_V6_11) thread-parallel SEKINROQ chiqdi; yadro ko'p mashinada sinab oshiring
+    "tts_verify": "1",           # 1 = TTS chiqishini tekshirish (F0/tembr/iz bo'yicha oldingi ovoz bilan solishtirish; faqat ogohlantiradi)
     "tr_qa": "1",                # 1 = v6.9 tarjima QA (tushib qolgan/takror/tarjima qilinmagan satrlarni bir marta qayta tarjima qilish)
     "clip_norm": "1",            # 1 = v6.9 har TTS klipining nutq balandligini bir xillashtirish (-21 dBFS)
     "tr_cache": "1",             # 1 = tarjima keshi (bir xil bo'lak qayta tarjima qilinmaydi, xatodan keyin davom etadi)
@@ -66,7 +73,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review",
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "tts_uncertain_policy", "tts_verify", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review",
             "stt_order", "stage_checkpoints", "global_daily_cap", "daily_cap_admin_exempt", "dyn_concurrency", "min_free_mb", "cloudflare_enabled", "cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model", "cloudflare_stt_chunk"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 
@@ -297,7 +304,19 @@ def clean_setting(key: str, value: str) -> str:
         return str(f)
     if k == "bg_method" and v.lower() not in ("keep", "vocalcut"):
         raise ValueError("bg_method: keep | vocalcut")
-    if k in ("gate_on", "store_compress", "qc_enabled", "tr_cache", "tr_qa", "clip_norm") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
+    if k == "gender_policy" and v.lower() not in ("zero_guess", "legacy"):
+        raise ValueError("gender_policy: zero_guess | legacy")
+    if k == "char_match_policy" and v.lower() not in ("evidence", "strict", "loose"):
+        raise ValueError("char_match_policy: evidence | strict | loose")
+    if k == "cross_video_policy" and v.lower() not in ("strict", "inherit_probable"):
+        raise ValueError("cross_video_policy: strict | inherit_probable")
+    if k == "profile_cache" and v not in ("0", "1"):
+        raise ValueError("profile_cache: 0 | 1")
+    if k == "profile_workers" and not (v.isdigit() and 1 <= int(v) <= 8):
+        raise ValueError("profile_workers: 1..8")
+    if k == "tts_uncertain_policy" and v.lower() not in ("neutral_only", "allow_any"):
+        raise ValueError("tts_uncertain_policy: neutral_only | allow_any")
+    if k in ("gate_on", "store_compress", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "tts_verify") and v.lower() not in ("0", "1", "on", "off", "true", "false"):
         raise ValueError(f"{k}: 0 yoki 1")
     if k == "sponsor_skip_after":
         if not v.isdigit() or not 0 <= int(v) <= 120:

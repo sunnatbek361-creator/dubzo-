@@ -1,0 +1,73 @@
+{
+ "DATA": "SYNTHETIC audio (synthvoice) + templated dialogs — NOT real speech/real series",
+ "trials_per_scenario": 10,
+ "seed_base": 5000,
+ "backend": "mfcc_stat (non-neural)",
+ "A_same_char_different_voice": {
+  "UNCERTAIN_hint_correct": 29,
+  "UNCERTAIN_hint_other": 1
+ },
+ "B_different_char_similar_voice": {
+  "MATCH_correct": 7,
+  "NEWchar_flagged_probably_X": 8,
+  "UNCERTAIN_hint_other": 2,
+  "UNCERTAIN_hint_correct": 3
+ },
+ "C_same_gender_characters": {
+  "MATCH_correct": 25,
+  "UNCERTAIN_hint_other": 1,
+  "UNCERTAIN_hint_correct": 4
+ },
+ "D_unusual_register": {
+  "MATCH_correct": 25,
+  "UNCERTAIN_hint_correct": 5
+ },
+ "E_ai_like_flat_voices": {
+  "MATCH_correct": 24,
+  "UNCERTAIN_hint_correct": 6
+ },
+ "F_multilingual_uz_to_en": {
+  "UNCERTAIN_hint_correct": 12,
+  "MATCH_correct": 18
+ },
+ "F_multilingual_uz_to_ru": {
+  "UNCERTAIN_hint_correct": 12,
+  "MATCH_correct": 18
+ },
+ "G_noise": {
+  "UNCERTAIN_hint_correct": 28,
+  "UNCERTAIN_hint_other": 1,
+  "UNCERTAIN_no_hint": 1
+ },
+ "G_overlap": {
+  "MATCH_correct": 11,
+  "UNCERTAIN_hint_correct": 19
+ },
+ "I_no_dialog_context": {
+  "UNCERTAIN_hint_correct": 29,
+  "UNCERTAIN_hint_other": 1
+ },
+ "H_multi_episode_evidence": {
+  "MATCH_correct": 32,
+  "other_id": 68,
+  "characters_created_per_series(true=4)": [
+   21,
+   12,
+   20,
+   19,
+   15
+  ]
+ },
+ "H_multi_episode_strict_v610": {
+  "MATCH_correct": 37,
+  "other_id": 60,
+  "MATCH_WRONG": 3,
+  "characters_created_per_series(true=4)": [
+   13,
+   17,
+   15,
+   15,
+   15
+  ]
+ }
+}

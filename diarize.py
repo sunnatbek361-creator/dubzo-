@@ -18,7 +18,8 @@ F0_ST_MAX = 1.5        # bir spiker segment medianalari orasidagi maks. farq (ya
 DF_LOG_MAX = 0.07      # formant masofasi nisbiy farqi (log)
 EMB_MAX = 1.5          # speaker_embed.EMB_MAX bilan bir xil (veto)
 MARGIN = 0.20          # ikkinchi nomzod bilan farq shundan kichik bo'lsa -> UNCERTAIN
-MIN_SEC = 0.6
+MIN_SEC = 1.0          # v6.10: qisqa gaplar (<1.0 s) rad etiladi (ishonchli iz yo'q)
+CONFIRM_SEC = 4.0      # klaster 'confirmed' bo'lishi uchun jami nutq (s) va >=2 segment
 
 
 @dataclass
@@ -27,6 +28,8 @@ class Seg:
     sec: float
     df: float | None = None
     emb: object = None
+    ok: bool = True               # v6.10: sifat/overlap/qisqalik darvozasidan o'tdimi (False -> UNCERTAIN)
+    reason: str = ""
 
 
 @dataclass
@@ -80,6 +83,10 @@ def cluster(segs: list[Seg]) -> dict:
     cls: list[_Cl] = []
     log: list = []
     for i, s in enumerate(segs):
+        if not s.ok:
+            labels.append(UNCERTAIN)
+            log.append((i, "rejected:" + (s.reason or "quality")))
+            continue
         if not s.f0 or s.sec < MIN_SEC:
             labels.append(UNCERTAIN)
             log.append((i, "weak_evidence"))
@@ -114,7 +121,16 @@ def cluster(segs: list[Seg]) -> dict:
         c.members.append(i)
         labels.append(ci)
         log.append((i, f"join:{ci}"))
-    return {"labels": labels, "n": len(cls), "log": log}
+    try:
+        import embedder
+        be = embedder.backend_info()
+    except Exception:  # noqa: BLE001
+        be = {"name": "mfcc_stat", "neural": False, "status": "fallback", "reason": "embedder yo'q"}
+    status = ["confirmed" if (c.sec >= CONFIRM_SEC and len(c.members) >= 2) else "tentative" for c in cls]
+    return {"labels": labels, "n": len(cls), "log": log, "backend": be["name"], "neural": bool(be["neural"]),
+            # neyron embeddingsiz bir xil jinsdagi spikerlarni ajratish ISHONCHSIZ: klasterlar faqat taklif (separation_reliable=False)
+            "separation_reliable": bool(be["neural"]), "cluster_status": status,
+            "warning": "" if be["neural"] else "neyron embedding yo'q: bir xil jinsdagi spikerlarni ajratish ishonchsiz (fallback mfcc_stat)"}
 
 
 def score(truth: list, labels: list) -> dict:
@@ -132,3 +148,16 @@ def score(truth: list, labels: list) -> dict:
     split = sum(1 for v in by_sp.values() if len(v) > 1)
     return {"coverage": round(cov, 3), "purity": round(pure, 3), "clusters": len(by_cl), "true_speakers": len(set(truth)),
             "mixed_clusters": merged, "split_speakers": split}
+
+
+def seg_from_pcm(pcm, start: float, end: float) -> Seg:
+    """pcm (8 kHz int16) segmentidan diarizatsiya belgisi: sifat darvozasi (SNR/clipping/overlap/qisqa) + F0 + formant + embedding.
+    Darvozadan o'tmasa Seg.ok=False (UNCERTAIN)."""
+    import embedder
+    import gendercls
+    f, q, why = gendercls.segment_features(pcm, start, end)
+    sec = end - start
+    if f is None:
+        return Seg(None, sec, None, None, ok=False, reason=",".join(why))
+    emb, _ = embedder.embed(pcm, start, end)
+    return Seg(f.get("f0_med"), sec, f.get("df"), emb, ok=not why, reason=",".join(why))

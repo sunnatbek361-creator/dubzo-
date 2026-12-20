@@ -12,6 +12,8 @@ from characters import Profile as P  # noqa: E402
 
 
 class IdentityTests(unittest.TestCase):
+    def setUp(self):
+        __import__("db").set_setting("char_match_policy", "strict")   # v6.11: bu testlar v6.6-v6.10 ovoz-asosli moslikni tekshiradi (endi aniq sozlama)
     def appearances(self, cid):
         return [(r["episode"], r["how"]) for r in db._x("SELECT episode, how FROM character_appearances WHERE character_id=? ORDER BY id", (cid,), "all")]
 
@@ -53,7 +55,7 @@ class IdentityTests(unittest.TestCase):
         a = ch.resolve(sid, {"A": P("male", 0.9, 110.0, 500.0, 40.0)}, 1)["A"]
         ch.lock(a, True)
         f0 = ch.get(a)["f0"]
-        again = ch.resolve(sid, {"A": P("male", 0.9, 118.0, 505.0, 40.0)}, 2)["A"]
+        again = ch.resolve(sid, {"A": P("male", 0.9, 113.0, 503.0, 40.0)}, 2)["A"]   # v6.10: tor chegara ichida
         self.assertEqual(again, a)
         self.assertEqual(ch.get(a)["f0"], f0)
         self.assertEqual(self.appearances(a)[-1], (2, "qulflangan"))

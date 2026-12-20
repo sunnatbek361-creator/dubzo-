@@ -1,0 +1,69 @@
+{
+ "data": "SYNTHETIC \u2014 real audio EMAS",
+ "backend": {
+  "name": "mfcc_stat",
+  "neural": false,
+  "status": "fallback",
+  "reason": "SPEAKER_MODEL_DIR o'rnatilmagan",
+  "tested": true
+ },
+ "similar_male_1.5st_3pct": {
+  "pairs": 12,
+  "separated_clean": 6,
+  "merged_both_in_one": 1,
+  "mixed_cluster": 3,
+  "split_one_speaker": 4,
+  "uncertain_segments": 1,
+  "segments": 48
+ },
+ "less_similar_male_4st_10pct": {
+  "pairs": 12,
+  "separated_clean": 6,
+  "merged_both_in_one": 0,
+  "mixed_cluster": 0,
+  "split_one_speaker": 6,
+  "uncertain_segments": 0,
+  "segments": 48
+ },
+ "similar_female_1.5st_3pct": {
+  "pairs": 12,
+  "separated_clean": 1,
+  "merged_both_in_one": 0,
+  "mixed_cluster": 2,
+  "split_one_speaker": 6,
+  "uncertain_segments": 11,
+  "segments": 48
+ },
+ "less_similar_female_4st_10pct": {
+  "pairs": 12,
+  "separated_clean": 1,
+  "merged_both_in_one": 0,
+  "mixed_cluster": 0,
+  "split_one_speaker": 4,
+  "uncertain_segments": 16,
+  "segments": 48
+ },
+ "overlap": {
+  "n": 20,
+  "overlap_detected": 6,
+  "single_speaker_flagged_overlap": 0
+ },
+ "short_utterance": {
+  "0.6": {
+   "n": 10,
+   "accepted": 0
+  },
+  "0.9": {
+   "n": 10,
+   "accepted": 0
+  },
+  "1.2": {
+   "n": 10,
+   "accepted": 0
+  },
+  "2.0": {
+   "n": 10,
+   "accepted": 8
+  }
+ }
+}

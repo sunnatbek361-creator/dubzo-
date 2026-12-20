@@ -46,7 +46,7 @@ Bot ichidagi bitta jarayon: bot + API + mini app (PORT).
 - DRM (Widevine) kerak bo'lsa, pullik video xizmat (Mux, Bunny Stream, Cloudflare Stream) ulanadi.
 
 ## Cheklovlar
-- Telegram orqali yuklab olish 20 MB (admin uchun ham): katta qismlar uchun o'z Bot API serveri (`BOT_API_URL`).
+- Telegram orqali yuklab olish: botning o'z 20 MB cheklovi v6.10 da olib tashlandi (fayl hajmi oldindan tekshirilmaydi). Telegramning bulutli Bot API serveri o'zi >20 MB ni bermaydi — bunday fayl uchun o'z Bot API serveri (`BOT_API_URL`) yoki Mini App «Qism yuklash» (hajm cheklovisiz).
 - Bepul serverda disk kichik: video hajmi o'sganda Cloudflare R2/Backblaze ga o'tkazish kerak.
 - Dublyaj tezligi va rejimlari:
   - **Bulut rejimi** (`cloud_dub.py`, Termux va kuchsiz serverlar uchun `requirements-light.txt`): Groq Whisper API (`GROQ_API_KEY`) + Azure/Google tarjima + `edge-tts` + sof Python F0 ovoz jinsi aniqlash (`numpy`/`librosa`/`pydub`/`faster-whisper` kerak emas). Botda `/set groq_api_key ...` yoki `.env` orqali yoqiladi.

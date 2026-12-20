@@ -486,6 +486,15 @@ def _llm_translate(texts, target, slots, hints=None, budgets=None):
         raise RuntimeError(("LLM tarjimon sozlanmagan: " if e.all_skipped else "") + str(e)) from e
 
 
+def gender_verdicts(pcm, segments, speakers) -> dict:
+    """spiker yorlig'i -> gendercls.Verdict (faqat sifatli, overlapsiz, yetarli nutq asosida; aks holda UNCERTAIN)."""
+    import gendercls
+    spans: dict = {}
+    for (s, e, _), sp in zip(segments, speakers):
+        spans.setdefault(sp, []).append((s, e))
+    return {sp: gendercls.classify_pcm(pcm, sl) for sp, sl in spans.items()}
+
+
 TR_QA_LAST: dict = {}
 
 
@@ -1462,24 +1471,22 @@ def dub(
     if not segments:
         raise RuntimeError("Nutq topilmadi")
 
-    hints: list[tuple[str | None, float | None, bool, float]] = []
-    timbres: list[float | None] = []
-    embeds: list = []
     speech_durs: list[float] = []
     max_slots: list[float] = []
     budgets: list[float] = []
+    # v6.11: 1-bosqich — video audio tahlili (parallel + keshlangan). Tugamaguncha tarjima/TTS/ovoz biriktirish boshlanmaydi.
+    import videoprofile
+    _use_pc = (cfg.get("profile_cache") or "1") != "0"
+    _pk = videoprofile.digest(pcm)
+
+    def _formant(_p, _s, _e):
+        from voice_gender import formant_dispersion
+        return formant_dispersion(_p, _s, _e)
+
+    hints, timbres, embeds, _pinfo = videoprofile.analyze_segments(
+        pcm, segments, analyze_speaker, _formant, workers=cfg.get_int("profile_workers", 1), use_cache=_use_pc, pcm_key=_pk)
+    logging.info("audio tahlil (segmentlar=%d): kesh=%s ishchilar=%s %.2fs", len(segments), _pinfo["cache"], _pinfo["workers"], _pinfo["seconds"])
     for i, (s, e, _) in enumerate(segments):
-        hints.append(analyze_speaker(pcm, s, e))
-        try:
-            from voice_gender import formant_dispersion
-            timbres.append(formant_dispersion(pcm, s, e))
-        except Exception:  # noqa: BLE001
-            timbres.append(None)
-        try:
-            import speaker_embed
-            embeds.append(speaker_embed.embed(pcm, s, e))
-        except Exception:  # noqa: BLE001
-            embeds.append(None)
         speech_durs.append(max(e - s, 0.35))
         nxt = segments[i + 1][0] if i + 1 < len(segments) else max(e + 1.5, total_s)
         max_slots.append(max(nxt - s - 0.03, 0.30))
@@ -1510,6 +1517,35 @@ def dub(
                                                     speech_durs, on_stage)
     genders, speakers, spk_hz = limit_speakers(genders, speakers, spk_hz, speech_durs, cfg.get_int("max_speakers", 6))
 
+    # v6.10 ZERO-GUESS: jins faqat gendercls verdicti (sifat darvozasi + ko'p belgili tekshiruv) dan; ishonchli dalil yo'q -> UNCERTAIN -> neytral ovoz.
+    legacy_genders = list(genders)
+    verdicts = None
+    _ptimings = {"segments": _pinfo}
+    uncertain_idx: set = set()
+    if (cfg.get("gender_policy") or "zero_guess") != "legacy":
+        try:
+            verdicts, _vinfo = videoprofile.verdicts_for(pcm, segments, speakers, workers=cfg.get_int("profile_workers", 1), use_cache=_use_pc, pcm_key=_pk)
+            _ptimings["gender"] = _vinfo
+            if (cfg.get("tts_uncertain_policy") or "neutral_only") != "allow_any":
+                uncertain_idx = {i for i, sp in enumerate(speakers) if verdicts[sp].label not in ("male", "female")}
+            logging.info("jins verdictlari (zero-guess): %s", {sp: (v.label, v.mode, v.reasons[:2]) for sp, v in verdicts.items()})
+        except Exception:  # noqa: BLE001
+            logging.warning("jins verdicti hisoblanmadi — barcha spiker UNCERTAIN deb olinadi", exc_info=True)
+            import gendercls
+            verdicts = {sp: gendercls.Verdict(reasons=["verdict_error"]) for sp in set(speakers)}
+            uncertain_idx = set(range(len(speakers)))
+            if cfg.get("tts_uncertain_policy") == "allow_any":
+                uncertain_idx = set()
+
+    # v6.11: 3-bosqich — video profili (audio sifati + spiker profillari + dialog konteksti). Personaj solishtirish va ovoz biriktirish SHUNDAN KEYIN.
+    vprofile = None
+    try:
+        vprofile = videoprofile.build(pcm, segments, speakers, [t for _, _, t in segments], hints, timbres, embeds, verdicts, speech_durs,
+                                      video_key=_pk, timings=_ptimings)
+        videoprofile.save(vprofile, voice_scope, int(episode or 0))
+    except Exception:  # noqa: BLE001
+        logging.warning("video profili qurilmadi (personaj solishtirish eski usulda davom etadi)", exc_info=True)
+
     if on_stage:
         on_stage("tts")
     # 0. Yangi ko'p-provayderli TTSManager (VoiceLab/Gapi/ElevenLabs akkauntlari/Edge). Sozlanmagan yoki xato bo'lsa — eski yo'l.
@@ -1517,22 +1553,28 @@ def dub(
     try:
         import tts_bridge
         mp3s = tts_bridge.synthesize(texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
-                                     target=target, wd=wd, scope=voice_scope, timbres=timbres, embeds=embeds, episode=int(episode or 0))
+                                     target=target, wd=wd, scope=voice_scope, timbres=timbres, embeds=embeds, episode=int(episode or 0), verdicts=verdicts,
+                                     vprofile=vprofile)
     except Exception:
         logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
         mp3s = None
     if mp3s is None:
         # 1. Agar ElevenLabs API kaliti bo'lsa — har bir personaj ovozini klonlab eleven_v3 da gapirtiramiz
         mp3s = asyncio.run(_elevenlabs_tts_all(
-            video, segments, texts, genders, speakers, spk_hz, hints, target, wd, v_start=media["v_start"],
+            video, segments, texts, legacy_genders, speakers, spk_hz, hints, target, wd, v_start=media["v_start"],
         ))
         # 2. Qolgan/kalitsiz qatorlar uchun har bir personajga alohida pitch bilan Edge-TTS
         missing = [i for i, p in enumerate(mp3s) if p is None]
+        if uncertain_idx and missing:       # v6.10: UNCERTAIN spiker uchun Edge (erkak/ayol) ovozi tanlanmaydi
+            skipped = [i for i in missing if i in uncertain_idx]
+            if skipped:
+                logging.warning("UNCERTAIN spiker: %d qator Edge zaxira ovozida dublyaj QILINMADI (neytral ovoz yo'q; tts_uncertain_policy=allow_any bilan ruxsat)", len(skipped))
+            missing = [i for i in missing if i not in uncertain_idx]
         if missing:
-            pitch_map = _speaker_pitch_map(speakers, genders, spk_hz)
-            rate_offs = _speaker_rate_offsets(speakers, genders)
+            pitch_map = _speaker_pitch_map(speakers, legacy_genders, spk_hz)
+            rate_offs = _speaker_rate_offsets(speakers, legacy_genders)
             fb_items = [
-                (texts[i], VOICES[target][genders[i]],
+                (texts[i], VOICES[target][legacy_genders[i]],
                  _combine_rate(_adaptive_rate(texts[i], speech_durs[i]), rate_offs[speakers[i]]), pitch_map[speakers[i]])
                 for i in missing
             ]

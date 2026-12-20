@@ -41,3 +41,21 @@ Filtrlar "ko'r-ko'rona" qo'shilmadi: faqat o'lchov bilan tasdiqlangan sabablar t
 
 ## 5. Hali tekshirilmagan — titrashning eng ehtimoliy nomzodi
 **Provayder chiqishi va Edge'ning per-speaker pitch (±18 Hz) / per-qator rate siljishi** offlayn tekshirib bo'lmadi: *NOT VERIFIED*. Tavsiya: bir xil matnni (a) pitch/rate siljishisiz, (b) joriy sozlamada sintez qilib A/B tinglash; `/tts` diagnostikasi orqali. Haqiqiy audio sifati bu hisobotda **tasdiqlangan emas**.
+
+---
+# v6.10 qo'shimchasi — kirish audiosi sifat darvozasi va TTS tekshiruvi
+(v6.9 bo'limlari yuqorida o'zgarishsiz qoladi; v6.10 da TTS ovoz/limiter kodi o'zgarmadi.)
+
+## 7. Past sifatli kirish audiosi jins/spiker qarorini buzardi
+1. **Sabab:** shovqin, kliplash, qisqa nutq, overlap bo'lgan segmentlardan ham F0/formant olinib qaror chiqarilardi.
+2. **Dalil:** kod auditi (`voice_gender.analyze_speaker` faqat rms≥90 va kadr soni tekshirardi); real videolarda segmentlarning katta qismi sifatsiz (quyida).
+3. **Tuzatish:** `audioqual.assess` (SNR ≥ 12 dB — nutq p90 va shovqin p10 energiyasi farqi, kliplash ≤ 1 %, faol nutq ≥ 1 s va ≥ 25 % kadr), `voicefeat` jarangli kadr ≥ 30 va overlap ≤ 0.20; sifatsiz segment → rad, yetarli sifatli nutq < 3 s → UNCERTAIN.
+4. **Test:** `test_v610_gender::AudioQualityTests`, `::test_noisy_audio_is_uncertain`, `::test_insufficient_speech_is_uncertain`, `::test_overlap_or_bad_segments_rejected`.
+5. **Natija:** PASS. Sintetik shovqinli suite'lar (−8 dB shovqin; erkak/ayol/bola, har biri 20): 60/60 UNCERTAIN, 0 xato qaror. Real yorliqsiz 6 video: segmentlarning 33–81 % i rad etildi (sabablar: overlap shubhasi, qisqa nutq, past nutq ulushi, past SNR); 5/6 videoda yakuniy jins UNCERTAIN, 1/6 "male" (qoida rejimi, kalibrlanmagan, yorliq yo'q → **NOT VERIFIED**).
+6. **Tekshirilmagan:** chegaralar (12 dB SNR, 1 % kliplash, 0.20 overlap, 3 s) taxminiy, real yorliqli audioda kalibrlanmagan; SNR bahosi oddiy energiya taxmini, fon musiqa bilan aralashgan nutqda noto'g'ri bo'lishi mumkin (shu sababli ko'p segment rad etilishi mumkin — "yolg'on rad").
+
+## 8. TTS chiqishini tekshirish
+Bo'lim `VOICE_CONSISTENCY_REPORT.md` §4. Provayder chiqishining o'zi (titrash/uzilish sababi) v6.9 dagi kabi **NOT VERIFIED** (kalit/tarmoq yo'q); v6.9 nomzodi (Edge pitch ±18 Hz va qator tezligi siljishi) endi `zero_guess` rejimida UNCERTAIN/neytral spikerlar uchun **siljishsiz** qo'llanadi (siljish faqat verdict male/female bo'lganda).
+
+## 9. Fayl hajmi (20 MB)
+Botning o'z 20 MB oldindan tekshiruvlari olib tashlandi (`main.py`, `admin.py`: inbox, intake, restore, sponsor). Yuklab olish urinib ko'riladi; Telegram bulutli Bot API serveri >20 MB faylni botga bermasa (bu **Telegram serveri cheklovi**, kodimiz emas) aniq xabar chiqadi. Kattasi uchun: Mini App → «Qism yuklash» (hajm cheklovisiz, bo'laklab) yoki o'z Bot API serveri (`BOT_API_URL`, telegram-bot-api — Boost Software License 1.0). `importer.py` dagi havola orqali yuklash chegarasi (400 MB) va zaxira nusxani siqish (library.py) o'zgarmadi. Real >20 MB fayl bilan Telegramda sinov **o'tkazilmagan** (tarmoq yo'q); kod yo'li testlar bilan (`test_v610_extra::NoBotSizeLimit`) tekshirilgan.

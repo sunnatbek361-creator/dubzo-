@@ -801,8 +801,6 @@ def _restore_fixups() -> list[str]:
 
 
 async def _do_restore(m: Message, bot: Bot, doc):
-    if doc.file_size and doc.file_size > 20 * 1024 * 1024:
-        return await m.answer("❌ Fayl 20 MB dan katta (bot ololmaydi).")
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         dest = str(Path(td) / "restore.db")
@@ -906,7 +904,7 @@ async def sponsor_cmd(m: Message, command: CommandObject, bot: Bot):
     except ValueError as e:
         return await m.answer(f"❌ {e}")
     except TelegramBadRequest:
-        return await m.answer("❌ Telegram bot 20 MB dan katta faylni bera olmaydi. Havola bilan yuboring: /sponsor <mp4 havola> "
+        return await m.answer("❌ Telegram serveri bu faylni bermadi (bulutli Bot API >20 MB ni bermaydi). Havola bilan yuboring: /sponsor <mp4 havola> "
                               "yoki mini ilovadan yuklang.")
     except Exception as e:
         logging.warning("sponsor xatosi", exc_info=True)
@@ -1198,6 +1196,14 @@ async def import_cmd(m: Message, command: CommandObject):
     await import_start(m, command.args)
 
 
+def _dl_err(e: Exception) -> str:
+    """v6.10: yuklab olish xatosi matni. 'file is too big' — Telegram bulutli Bot API serverining cheklovi (botning emas)."""
+    if "too big" in str(e).lower():
+        return ("Telegram serveri bu faylni botga bermadi (bulutli Bot API >20 MB ni bermaydi). "
+                "Mini App → Admin → «Qism yuklash» (hajm cheklovisiz) yoki o'z Bot API serveringiz (BOT_API_URL).")
+    return f"{type(e).__name__}: {str(e)[:120]}"
+
+
 @router.message(F.caption.regexp(r"(?i)^\s*inbox\s+[A-Za-z0-9._-]+\s+\d+\s*$"), F.content_type.in_({"video", "document"}))
 async def inbox_upload(m: Message, bot: Bot):
     """Admin yuborgan video: caption `inbox <papka> <qism>` -> inbox/<papka>/episode-NNN.mp4. Keyin: /import inbox://<papka> sid=<serial>.
@@ -1209,16 +1215,13 @@ async def inbox_upload(m: Message, bot: Bot):
     obj = m.video or m.document
     if not obj or (m.document and not (m.document.mime_type or "").startswith("video/")):
         return await m.answer("❌ Bu video fayl emas.")
-    if (obj.file_size or 0) > 20 * 1024 * 1024:
-        return await m.answer("❌ Telegram bot 20 MB dan katta faylni yuklab ololmaydi. Faylni Railway volume'dagi "
-                              f"<code>inbox/{html.escape(name)}/episode-{n:03d}.mp4</code> ga qo'ying.", parse_mode="HTML")
     d = ib.root() / name
     d.mkdir(parents=True, exist_ok=True)
     dest = d / f"episode-{n:03d}.mp4"
     try:
         await bot.download(obj, destination=str(dest))
     except Exception as e:  # noqa: BLE001
-        return await m.answer(f"❌ Yuklab bo'lmadi: {type(e).__name__}: {str(e)[:120]}")
+        return await m.answer(f"❌ Yuklab bo'lmadi: {_dl_err(e)}")
     await m.answer(f"✅ {n}-qism inbox/{html.escape(name)} ga saqlandi.\nKeyin: /import inbox://{html.escape(name)} sid=<serial>", parse_mode="HTML")
 
 
@@ -1279,9 +1282,6 @@ async def intake_upload(m: Message, bot: Bot):
     obj = m.video or m.document
     if not obj or (m.document and not (m.document.mime_type or "").startswith("video/")):
         return
-    if (obj.file_size or 0) > 20 * 1024 * 1024:
-        return await m.answer("❌ Telegram bot 20 MB dan katta faylni yuklab ololmaydi. Faylni volume'dagi "
-                              "<code>inbox/&lt;papka&gt;/episode-NNN.mp4</code> ga qo'ying.", parse_mode="HTML")
     project = intake.get_project(m.from_user.id)
     fname = getattr(obj, "file_name", "") or ""
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
@@ -1291,7 +1291,7 @@ async def intake_upload(m: Message, bot: Bot):
         r = await asyncio.to_thread(intake.ingest, tmp, project=project, filename=fname, caption=m.caption or "",
                                     video_id=getattr(obj, "file_unique_id", "") or "", root=ib.root())
     except Exception as e:  # noqa: BLE001
-        return await m.answer(f"❌ Qabul qilinmadi: {type(e).__name__}: {str(e)[:120]}")
+        return await m.answer(f"❌ Qabul qilinmadi: {_dl_err(e)}")
     st = r["status"]
     if st == "stored":
         await m.answer(f"✅ #{r['id']} {r['episode']}-qism saqlandi ({int(r['duration'])}s). {r['note']}")

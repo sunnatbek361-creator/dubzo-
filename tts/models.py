@@ -32,6 +32,7 @@ class SpeakerInfo:
     params: dict = field(default_factory=dict)  # Edge uchun pitch/rate kabi provayderga xos qo'shimchalar
     verdict: str = ""             # v6.9 voicecls: male|female|uncertain (bo'sh = hisoblanmagan)
     reasons: tuple = ()           # v6.9 voicecls sabablari
+    pending: bool = False         # v6.10: personaj hali tasdiqlanmagan (dalil kam) -> ovoz bog'lamasi SAQLANMAYDI
 
 
 @dataclass

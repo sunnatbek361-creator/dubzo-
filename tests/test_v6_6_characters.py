@@ -11,6 +11,7 @@ import os, sys, asyncio
 sys.path.insert(0, os.environ["DUBZO_ROOT"])
 os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"
 import db, characters as ch
+db.set_setting("char_match_policy", "strict")   # v6.11: bu test v6.6-v6.10 ovoz-asosli moslikni tekshiradi
 from characters import Profile as P
 from tests.test_manager import mk, MemoryBindings, FakeProvider
 from tts.models import SpeakerInfo, VoiceRef, ScriptLine
@@ -74,6 +75,8 @@ print("OK")
 
 
 class CharacterTests(unittest.TestCase):
+    def setUp(self):
+        __import__("db").set_setting("char_match_policy", "strict")   # v6.11: bu testlar v6.6-v6.10 ovoz-asosli moslikni tekshiradi (endi aniq sozlama)
     def test_same_character_same_voice_across_three_episodes(self):
         env = dict(os.environ, DUBZO_ROOT=ROOT)
         env.pop("DB_PATH", None)

@@ -65,6 +65,7 @@ class EmbedTests(unittest.TestCase):
 @unittest.skipUnless(HAVE_NP, "numpy yo'q")
 class CharacterTests(unittest.TestCase):
     def setUp(self):
+        __import__("db").set_setting("char_match_policy", "strict")   # v6.11: bu testlar v6.6-v6.10 ovoz-asosli moslikni tekshiradi (endi aniq sozlama)
         db.init() if hasattr(db, "init") else None
         self.sid = random.randint(1000, 10 ** 6)
 

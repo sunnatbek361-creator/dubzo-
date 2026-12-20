@@ -50,7 +50,8 @@ class S(StatesGroup):
 
 
 Job = runner.Job  # bot ham, web yuklash ham shu navbatdan foydalanadi
-TG_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # oddiy Bot API: faqat 20 MB gacha fayl yuklab olinadi
+# v6.10: botning O'Z 20 MB cheklovi olib tashlandi — fayl hajmi oldindan tekshirilmaydi, yuklab olish urinib ko'riladi.
+# (Telegramning bulutli Bot API serveri o'zi >20 MB faylni bermaydi — bu bizning kod emas, Telegram serveri cheklovi; o'z Bot API serveri (BOT_API_URL) bilan yo'qoladi.)
 
 queue: asyncio.Queue = runner.queue
 
@@ -264,14 +265,6 @@ async def admin_upload(m: Message):
         return await m.answer("Serial topilmadi / /newseries")
     v = m.video or m.document
     size = getattr(v, "file_size", 0) or 0
-    if size > TG_DOWNLOAD_LIMIT and not cfg.get("bot_api_url"):
-        mb = size / 1024 / 1024
-        return await m.answer(
-            f"⚠️ Fayl {mb:.0f} MB. Telegram bot 20 MB dan kattasini yuklab bera olmaydi — shuning uchun avval qism "
-            "qo'shilmayotgan edi.\n\n"
-            "✅ Yechim: 📱 Mini App → 🛠 Admin → 🎞 Seriallar → serial → «⬆️ Qism yuklash» "
-            "(hajm cheklovisiz, bo'laklab yuklaydi, uzilsa davom ettiradi).\n"
-            "Yoki o'z Bot API serveringizni ulang (BOT_API_URL).")
     mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
     try:
         await queue.put(Job(m.chat.id, m.from_user.id, "uz", v.file_id, lang, mode, int(sid), int(ep), uniq=getattr(v, "file_unique_id", "") or ""))
@@ -348,10 +341,6 @@ async def ad_go(c: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     if "file_id" not in data or kind not in KIND_LABEL or not db.get_series(int(sid)):
         return await c.answer("Video topilmadi — qaytadan yuboring", show_alert=True)
-    size = int(data.get("size") or 0)
-    if size > TG_DOWNLOAD_LIMIT and not cfg.get("bot_api_url"):
-        return await c.answer(f"Fayl {size / 1048576:.0f} MB — bot 20 MB dan kattasini ololmaydi. "
-                              "Mini App → Admin → Seriallar → «Qism yuklash» dan foydalaning.", show_alert=True)
     lang = (cfg.dub_langs() or ["uz"])[0]
     await state.clear()
     mode = {"raw": "raw", "dub": "bg", "dubonly": "only"}[kind]
@@ -622,7 +611,7 @@ DL_TRIES = 3
 
 async def download_with_retry(bot: Bot, job: Job, dest: str) -> bool:
     """aiogram'ning standart yuklash timeouti BUTUN yuklash uchun 30 s: sekin tarmoqda TimeoutError berardi.
-    Bu yerda 15 daqiqa va 3 urinish. False = fayl 20 MB dan katta (Bot API rad etdi)."""
+    Bu yerda 15 daqiqa va 3 urinish. False = Telegram serveri faylni bermadi (odatda >20 MB, o'z Bot API serveri yo'q)."""
     last: Exception | None = None
     for n in range(1, DL_TRIES + 1):
         try:

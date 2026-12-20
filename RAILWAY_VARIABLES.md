@@ -25,3 +25,25 @@
 | `CLOUDFLARE_ENABLED`, `CLOUDFLARE_STT_MODEL`, `CLOUDFLARE_MT_MODEL`, `CLOUDFLARE_STT_CHUNK` | yo'q | 1, whisper-large-v3-turbo, m2m100-1.2b, 60 |
 
 **Eslatma:** Railway Volume `/data` bitta servisga ulanadi. Shu sababli bot va og'ir worker hozircha BIR servisda (bir jarayon). Alohida worker servisi PostgreSQL ko'chishini talab qiladi (NOT DONE).
+
+## v6.10 (ixtiyoriy)
+| O'zgaruvchi | Standart | Izoh |
+|---|---|---|
+| `GENDER_POLICY` | `zero_guess` | `zero_guess`: jins faqat `gendercls` verdikti yoki admin; `legacy`: v6.9 xatti-harakati (taxmin xavfi) |
+| `TTS_UNCERTAIN_POLICY` | `neutral_only` | UNCERTAIN spiker faqat neytral ovoz; `allow_any` — noto'g'ri jinsli ovoz xavfi |
+| `TTS_VERIFY` | `1` | TTS chiqishini oldingi ovoz bilan solishtirish (faqat ogohlantiradi) |
+| `CHAR_MATCH_POLICY` | `strict` | neyron embedding yo'q bo'lsa tor birlashtirish; `loose` — v6.9 keng chegara |
+| `GENDER_MODEL_PATH` | — | `calibrate_gender.py` natijasi (`gender_model.json`) yo'li; yo'q bo'lsa qoida rejimi |
+| `SPEAKER_MODEL_DIR` | — | neyron spiker embedding og'irliklari papkasi (torch+speechbrain kerak; hozirgi muhitda NOT TESTED) |
+Telegram 20 MB: botning o'z cheklovi yo'q; bulutli Bot API serveri >20 MB ni bermaydi — `BOT_API_URL` (o'z telegram-bot-api serveri) yoki Mini App yuklash.
+
+## v6.11 — ko'p-videoli ovoz identifikatsiyasi (Railway Variables yoki /set orqali; hech biri maxfiy emas)
+
+| O'zgaruvchi | Standart | Ma'nosi |
+|---|---|---|
+| `CHAR_MATCH_POLICY` | `evidence` | `evidence` = personaj faqat ovoz VA ovozdan mustaqil tasdiq (dialog konteksti / tarix+epizod qo'shniligi) bilan birlashtiriladi; aks holda UNCERTAIN. `strict` = v6.10 (tor ovoz moslik), `loose` = v6.9 (admin xavfi). |
+| `CROSS_VIDEO_POLICY` | `strict` | `strict` = UNCERTAIN personaj eski dub ovozini OLMAYDI. `inherit_probable` = ehtimol-bir-xil personajning ovozi VAQTINCHA (tasdiqlanmagan) beriladi (admin ixtiyoriy xavfi). |
+| `PROFILE_CACHE` | `1` | Audio profil keshi (STORAGE_DIR/vprofile, 3 kun). `0` = o'chirish. |
+| `PROFILE_WORKERS` | `1` | Parallel audio tahlil ishchilari (yadro soni va bo'sh xotiraga ko'ra kamayadi; neyron embedding bo'lsa 1). 2 yadroda thread-parallel SEKINROQ o'lchandi, shuning uchun standart 1. |
+
+Admin buyruqlari: `/charwhy c<ID>` (qaror dalillari + 6 maydon), `/charsuggest <serial_id>` ("ehtimol bir xil" juftliklar), `/charmerge` (tasdiqlash; ovoz varianti saqlanadi), `/charlock c<ID>` (dub ovozni qulflash).

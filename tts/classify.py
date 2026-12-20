@@ -10,7 +10,7 @@ from .models import SpeakerInfo
 
 
 def build_speaker_infos(speakers: list[str], genders: list[str], hints: list, durations: list[float],
-                        timbres: list | None = None) -> dict[str, SpeakerInfo]:
+                        timbres: list | None = None, verdicts: dict | None = None) -> dict[str, SpeakerInfo]:
     """speakers/genders/hints/durations — satrlar bo'yicha parallel ro'yxatlar.
     hints[i] = (gender|None, f0_hz|None, confident:bool, rms)  (voice_gender.analyze_speaker natijasi)."""
     from voice_gender import _acoustic, adaptive_threshold      # loyihadagi mavjud F0 mantig'i
@@ -37,15 +37,24 @@ def build_speaker_infos(speakers: list[str], genders: list[str], hints: list, du
             import voicecls
             v = voicecls.classify_hints([hints[i] for i in idxs], [timbres[i] for i in idxs] if timbres else None,
                                         [durations[i] for i in idxs])
-            verdict, reasons = v.label, tuple(v.reasons)
+            reasons = tuple(v.reasons)         # v6.9 annotatsiya; `verdict` maydoni faqat v6.10 gendercls natijasidan to'ldiriladi
             if v.label == voicecls.UNCERTAIN and g in ("male", "female") and conf < 0.6 and \
                     {"timbre_child", "very_high_f0_child_or_falsetto", "f0_timbre_conflict"} & set(v.reasons):
                 g, conf = "neutral", min(conf, 0.35)
         except Exception:  # noqa: BLE001  (yangi tasnif xato bersa eski natija saqlanadi)
             pass
+        vd = (verdicts or {}).get(sp)
+        pending = False
+        if vd is not None:
+            # v6.10 ZERO-GUESS: jins faqat gendercls verdicti (yoki admin) dan. Taxminiy (F0/LLM/matn) jins ovozga o'tmaydi.
+            verdict = vd.label
+            g = vd.label if vd.label in ("male", "female") else "neutral"
+            conf = float(vd.confidence) if vd.confidence is not None else (0.5 if g != "neutral" else 0.0)
+            reasons = tuple(vd.reasons) + ((f"mode:{vd.mode}",) if vd.mode else ())
+            pending = vd.label == "uncertain" and any("insufficient" in r or "no_segments" in r for r in vd.reasons)
         out[sp] = SpeakerInfo(gender=g if g in ("male", "female") else "neutral",
                               confidence=round(conf, 3),
-                              seconds=sum(durations[i] for i in idxs), verdict=verdict, reasons=reasons)
+                              seconds=sum(durations[i] for i in idxs), verdict=verdict, reasons=reasons, pending=False)
     return out
 
 

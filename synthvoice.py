@@ -16,12 +16,9 @@ CLASS_PRIORS = {  # (F0 o'rt, F0 std, formant masshtabi o'rt, std)
 
 
 def _resonator(x, f, bw, sr):
+    from scipy.signal import lfilter
     r = np.exp(-np.pi * bw / sr)
-    a1, a2 = -2 * r * np.cos(2 * np.pi * f / sr), r * r
-    y = np.zeros_like(x)
-    for n in range(len(x)):
-        y[n] = x[n] - a1 * (y[n - 1] if n >= 1 else 0.0) - a2 * (y[n - 2] if n >= 2 else 0.0)
-    return y
+    return lfilter([1.0], [1.0, -2 * r * np.cos(2 * np.pi * f / sr), r * r], x)
 
 
 def make_speaker(kind: str, rng: np.random.Generator, f0: float | None = None, scale: float | None = None) -> dict:
@@ -35,7 +32,8 @@ def utterance(spk: dict, rng: np.random.Generator, dur: float = 2.0, noise_db: f
     n = int(dur * SR)
     # F0 konturi: sekin intonatsiya + jitter
     t = np.arange(n) / SR
-    f0 = spk["f0"] * (1 + 0.10 * np.sin(2 * np.pi * rng.uniform(0.4, 0.9) * t + rng.uniform(0, 6))) * (1 + 0.004 * rng.standard_normal(n))
+    flat = bool(spk.get("flat"))        # v6.11: "AI-o'xshash" sintetik ovoz: deyarli tekis F0, jittersiz (HAQIQIY AI-TTS EMAS)
+    f0 = spk["f0"] * (1 + (0.01 if flat else 0.10) * np.sin(2 * np.pi * rng.uniform(0.4, 0.9) * t + rng.uniform(0, 6))) * (1 + (0.0 if flat else 0.004) * rng.standard_normal(n))
     ph = np.cumsum(f0 / SR)
     pulses = np.zeros(n)
     idx = np.where(np.diff(np.floor(ph)) > 0)[0]
@@ -73,3 +71,43 @@ def corpus(n_per_class: int = 12, utt_per_spk: int = 3, seed: int = 7, dur: floa
                 rows.append((sid, kind, utterance(sp, rng, dur, noise_db)))
             sid += 1
     return rows
+
+
+# ---------------- v6.10: alohida SINTETIK test to'plamlari (REAL audio EMAS) ----------------
+SUITES = {  # nomi: (haqiqiy yorliq, F0 diapazoni yoki None=sinf standarti, shovqin dB, tavsif)
+    "male": ("male", None, -35.0), "female": ("female", None, -35.0), "child": ("child", None, -35.0),
+    "male_low": ("male", (82.0, 105.0), -35.0), "male_high": ("male", (150.0, 175.0), -35.0),
+    "female_low": ("female", (165.0, 185.0), -35.0), "female_high": ("female", (235.0, 265.0), -35.0),
+    "male_noisy": ("male", None, -8.0), "female_noisy": ("female", None, -8.0), "child_noisy": ("child", None, -8.0),
+}
+
+
+def speaker_signal(kind: str, rng, f0_range=None, noise_db: float = -35.0, dur: float = 4.0, n_utt: int = 2):
+    """Bitta 'spiker': n_utt ta gap birlashtirilgan int16 massiv + (start,end) oraliqlar + F0."""
+    f0 = float(rng.uniform(*f0_range)) if f0_range else None
+    sp = make_speaker(kind, rng, f0=f0)
+    parts = [utterance(sp, rng, dur, noise_db) for _ in range(n_utt)]
+    spans = [(i * dur, (i + 1) * dur) for i in range(n_utt)]
+    return np.concatenate(parts), spans, sp
+
+
+def suite(name: str, n: int = 15, seed: int = 100):
+    kind, f0r, nz = SUITES[name]
+    import zlib
+    rng = np.random.default_rng(seed + zlib.crc32(name.encode()) % 9973)
+    return [(kind, *speaker_signal(kind, rng, f0r, nz)) for _ in range(n)]
+
+
+def similar_pairs(n_pairs: int = 12, seed: int = 300, kind: str = "male", st_gap: float = 1.5, scale_gap: float = 0.03):
+    """Bir xil jinsdagi o'xshash ovoz juftliklari: F0 farqi st_gap yarim ton, formant masshtabi farqi scale_gap."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(n_pairs):
+        a = make_speaker(kind, rng)
+        b = dict(a)
+        b["f0"] = a["f0"] * 2 ** (st_gap / 12.0)
+        b["scale"] = a["scale"] * (1 + scale_gap)
+        ua = [utterance(a, rng, 3.0, -35.0) for _ in range(2)]
+        ub = [utterance(b, rng, 3.0, -35.0) for _ in range(2)]
+        out.append((ua, ub))
+    return out
