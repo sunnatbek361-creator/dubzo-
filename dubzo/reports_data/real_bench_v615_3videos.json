@@ -1,0 +1,66 @@
+[
+ {
+  "file": "VID_20261225_092718_315.mp4",
+  "dur_s": 91.0,
+  "channels": 2,
+  "vad_windows": 11,
+  "speech_band_reduction_db": {
+   "median": 24.3,
+   "min": 17.2,
+   "n": 11
+  },
+  "outside_window_music_band_change_db": {
+   "median_abs": 0.0,
+   "max_abs": 0.1,
+   "n": 18
+  },
+  "timing_s": {
+   "extract": 0.95,
+   "gate": 0.89,
+   "track": 0.01,
+   "mux": 3.68
+  },
+  "verify_output": {
+   "ok": true,
+   "av_diff": 0.1,
+   "problems": [],
+   "empty_windows": 0
+  },
+  "peak_rss_mb": 104.0,
+  "dub": "sintetik 300 Hz ton (HAQIQIY TTS EMAS)"
+ },
+ {
+  "file": "VID_20261225_092659_187.mp4",
+  "dur_s": 60.8,
+  "channels": 2,
+  "vad_windows": 6,
+  "speech_band_reduction_db": {
+   "median": 21.3,
+   "min": 19.4,
+   "n": 6
+  },
+  "outside_window_music_band_change_db": {
+   "median_abs": 0.0,
+   "max_abs": 0.0,
+   "n": 10
+  },
+  "timing_s": {
+   "extract": 0.64,
+   "gate": 0.66,
+   "track": 0.0,
+   "mux": 2.55
+  },
+  "verify_output": {
+   "ok": true,
+   "av_diff": 0.021,
+   "problems": [],
+   "empty_windows": 0
+  },
+  "peak_rss_mb": 118.0,
+  "dub": "sintetik 300 Hz ton (HAQIQIY TTS EMAS)"
+ },
+ {
+  "file": "VID_20261225_092628_641.mp4",
+  "note": "VAD segment kam"
+ }
+]

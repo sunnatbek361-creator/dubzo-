@@ -1,0 +1,146 @@
+[
+ {
+  "file": "00be4e23-VID_20261213_154930_534.mp4",
+  "dur_s": 35.4,
+  "probe_s": 0.275,
+  "extract_audio_s": 0.36,
+  "segments": 9,
+  "speech_s": 28.1,
+  "analysis_s": {
+   "f0": 0.073,
+   "formant": 0.263,
+   "embed": 0.07
+  },
+  "analysis_total_s": 0.405,
+  "analysis_per_segment_ms": {
+   "f0": 8.1,
+   "formant": 29.2,
+   "embed": 7.7
+  },
+  "yield": {
+   "f0": 0.89,
+   "formant": 1.0,
+   "embed": 1.0
+  }
+ },
+ {
+  "file": "239da1d8-2.mp4",
+  "dur_s": 77.1,
+  "probe_s": 0.336,
+  "extract_audio_s": 0.94,
+  "segments": 15,
+  "speech_s": 39.5,
+  "analysis_s": {
+   "f0": 0.099,
+   "formant": 0.27,
+   "embed": 0.022
+  },
+  "analysis_total_s": 0.391,
+  "analysis_per_segment_ms": {
+   "f0": 6.6,
+   "formant": 18.0,
+   "embed": 1.5
+  },
+  "yield": {
+   "f0": 1.0,
+   "formant": 1.0,
+   "embed": 1.0
+  }
+ },
+ {
+  "file": "70fe9faf-VID_20261213_154936_920.mp4",
+  "dur_s": 66.9,
+  "probe_s": 0.141,
+  "extract_audio_s": 0.77,
+  "segments": 11,
+  "speech_s": 29.6,
+  "analysis_s": {
+   "f0": 0.074,
+   "formant": 0.216,
+   "embed": 0.015
+  },
+  "analysis_total_s": 0.305,
+  "analysis_per_segment_ms": {
+   "f0": 6.8,
+   "formant": 19.6,
+   "embed": 1.3
+  },
+  "yield": {
+   "f0": 0.91,
+   "formant": 1.0,
+   "embed": 1.0
+  }
+ },
+ {
+  "file": "d9099aa8-I_Rule_the_Wasteland_Harem.mp4",
+  "dur_s": 82.8,
+  "probe_s": 0.29,
+  "extract_audio_s": 0.81,
+  "segments": 16,
+  "speech_s": 47.6,
+  "analysis_s": {
+   "f0": 0.116,
+   "formant": 0.358,
+   "embed": 0.025
+  },
+  "analysis_total_s": 0.498,
+  "analysis_per_segment_ms": {
+   "f0": 7.2,
+   "formant": 22.4,
+   "embed": 1.6
+  },
+  "yield": {
+   "f0": 0.5,
+   "formant": 1.0,
+   "embed": 1.0
+  }
+ },
+ {
+  "file": "ecae4713-3.mp4",
+  "dur_s": 133.5,
+  "probe_s": 0.052,
+  "extract_audio_s": 1.09,
+  "segments": 16,
+  "speech_s": 65.0,
+  "analysis_s": {
+   "f0": 0.118,
+   "formant": 0.45,
+   "embed": 0.029
+  },
+  "analysis_total_s": 0.596,
+  "analysis_per_segment_ms": {
+   "f0": 7.4,
+   "formant": 28.1,
+   "embed": 1.8
+  },
+  "yield": {
+   "f0": 0.75,
+   "formant": 1.0,
+   "embed": 1.0
+  }
+ },
+ {
+  "file": "f4d6109c-VID_20261213_154940_598.mp4",
+  "dur_s": 60.8,
+  "probe_s": 0.168,
+  "extract_audio_s": 0.61,
+  "segments": 8,
+  "speech_s": 16.2,
+  "analysis_s": {
+   "f0": 0.047,
+   "formant": 0.108,
+   "embed": 0.008
+  },
+  "analysis_total_s": 0.164,
+  "analysis_per_segment_ms": {
+   "f0": 5.9,
+   "formant": 13.5,
+   "embed": 1.1
+  },
+  "yield": {
+   "f0": 0.88,
+   "formant": 1.0,
+   "embed": 1.0
+  }
+ }
+]

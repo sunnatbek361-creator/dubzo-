@@ -1,0 +1,66 @@
+{
+ "male_f0st1.0": {
+  "coverage": 0.167,
+  "purity": 0.667,
+  "clusters": 4,
+  "true_speakers": 12,
+  "mixed_clusters": 2,
+  "split_speakers": 2
+ },
+ "female_f0st1.0": {
+  "coverage": 0.639,
+  "purity": 0.478,
+  "clusters": 8,
+  "true_speakers": 12,
+  "mixed_clusters": 5,
+  "split_speakers": 7
+ },
+ "male_f0st1.5": {
+  "coverage": 0.167,
+  "purity": 0.667,
+  "clusters": 4,
+  "true_speakers": 12,
+  "mixed_clusters": 2,
+  "split_speakers": 2
+ },
+ "female_f0st1.5": {
+  "coverage": 0.583,
+  "purity": 0.429,
+  "clusters": 6,
+  "true_speakers": 12,
+  "mixed_clusters": 5,
+  "split_speakers": 6
+ },
+ "male_f0st2.0": {
+  "coverage": 0.167,
+  "purity": 0.667,
+  "clusters": 4,
+  "true_speakers": 12,
+  "mixed_clusters": 2,
+  "split_speakers": 2
+ },
+ "female_f0st2.0": {
+  "coverage": 0.528,
+  "purity": 0.368,
+  "clusters": 5,
+  "true_speakers": 12,
+  "mixed_clusters": 4,
+  "split_speakers": 4
+ },
+ "male_f0st3.0": {
+  "coverage": 0.167,
+  "purity": 0.5,
+  "clusters": 3,
+  "true_speakers": 12,
+  "mixed_clusters": 2,
+  "split_speakers": 2
+ },
+ "female_f0st3.0": {
+  "coverage": 0.611,
+  "purity": 0.273,
+  "clusters": 3,
+  "true_speakers": 12,
+  "mixed_clusters": 3,
+  "split_speakers": 2
+ }
+}

@@ -1,0 +1,149 @@
+{
+ "DATA": "SYNTHETIC (synthvoice), NOT real speech",
+ "backend": "mfcc_stat",
+ "male": {
+  "same_actor": {
+   "n": 14,
+   "mean": 0.798,
+   "p10": 0.673,
+   "p50": 0.815,
+   "p90": 0.899,
+   "gates_ok_rate": 0.857
+  },
+  "different_actor": {
+   "n": 14,
+   "mean": 0.548,
+   "p10": 0.365,
+   "p50": 0.58,
+   "p90": 0.683,
+   "gates_ok_rate": 0.357
+  },
+  "similar_actor_1.5st_3pct": {
+   "n": 14,
+   "mean": 0.563,
+   "p10": 0.439,
+   "p50": 0.549,
+   "p90": 0.691,
+   "gates_ok_rate": 0.571
+  }
+ },
+ "female": {
+  "same_actor": {
+   "n": 14,
+   "mean": 0.736,
+   "p10": 0.619,
+   "p50": 0.726,
+   "p90": 0.857,
+   "gates_ok_rate": 0.786
+  },
+  "different_actor": {
+   "n": 14,
+   "mean": 0.299,
+   "p10": 0.029,
+   "p50": 0.236,
+   "p90": 0.615,
+   "gates_ok_rate": 0.214
+  },
+  "similar_actor_1.5st_3pct": {
+   "n": 14,
+   "mean": 0.428,
+   "p10": 0.267,
+   "p50": 0.441,
+   "p90": 0.55,
+   "gates_ok_rate": 0.786
+  }
+ },
+ "thresholds": {
+  "0.5": {
+   "threshold": 0.5,
+   "male": {
+    "same_pass": 0.857,
+    "diff_pass": 0.286,
+    "similar_pass": 0.5
+   },
+   "female": {
+    "same_pass": 0.786,
+    "diff_pass": 0.071,
+    "similar_pass": 0.214
+   }
+  },
+  "0.55": {
+   "threshold": 0.55,
+   "male": {
+    "same_pass": 0.857,
+    "diff_pass": 0.286,
+    "similar_pass": 0.5
+   },
+   "female": {
+    "same_pass": 0.786,
+    "diff_pass": 0.071,
+    "similar_pass": 0.143
+   }
+  },
+  "0.6": {
+   "threshold": 0.6,
+   "male": {
+    "same_pass": 0.857,
+    "diff_pass": 0.214,
+    "similar_pass": 0.5
+   },
+   "female": {
+    "same_pass": 0.786,
+    "diff_pass": 0.071,
+    "similar_pass": 0.0
+   }
+  },
+  "0.65": {
+   "threshold": 0.65,
+   "male": {
+    "same_pass": 0.857,
+    "diff_pass": 0.214,
+    "similar_pass": 0.214
+   },
+   "female": {
+    "same_pass": 0.786,
+    "diff_pass": 0.071,
+    "similar_pass": 0.0
+   }
+  },
+  "0.7": {
+   "threshold": 0.7,
+   "male": {
+    "same_pass": 0.786,
+    "diff_pass": 0.071,
+    "similar_pass": 0.071
+   },
+   "female": {
+    "same_pass": 0.5,
+    "diff_pass": 0.071,
+    "similar_pass": 0.0
+   }
+  },
+  "0.75": {
+   "threshold": 0.75,
+   "male": {
+    "same_pass": 0.786,
+    "diff_pass": 0.0,
+    "similar_pass": 0.071
+   },
+   "female": {
+    "same_pass": 0.5,
+    "diff_pass": 0.0,
+    "similar_pass": 0.0
+   }
+  },
+  "0.8": {
+   "threshold": 0.8,
+   "male": {
+    "same_pass": 0.5,
+    "diff_pass": 0.0,
+    "similar_pass": 0.0
+   },
+   "female": {
+    "same_pass": 0.286,
+    "diff_pass": 0.0,
+    "similar_pass": 0.0
+   }
+  }
+ }
+}

@@ -1,0 +1,2 @@
+# Ixtiyoriy: JavaScript render (ONShort havola aniqlash). O'rnatgandan keyin: playwright install chromium
+playwright

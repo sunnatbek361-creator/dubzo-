@@ -1,0 +1,90 @@
+{
+ "real_distribution": [
+  {
+   "file": "VID_20261225_092718_315.mp4",
+   "dur_s": 91.0,
+   "segments": 11,
+   "speakers": 3,
+   "emotion_counts": {
+    "neutral": 8,
+    "happy": 1,
+    "fearful": 1,
+    "uncertain": 1
+   },
+   "uncertain_reasons": {
+    "audio:short_speech": 1
+   },
+   "baselines_usable": 1,
+   "seconds": 0.14,
+   "sec_per_segment": 0.013,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "VID_20261225_092659_187.mp4",
+   "dur_s": 60.8,
+   "segments": 6,
+   "speakers": 1,
+   "emotion_counts": {
+    "neutral": 2,
+    "uncertain": 2,
+    "happy": 1,
+    "angry": 1
+   },
+   "uncertain_reasons": {
+    "audio:short_speech": 2
+   },
+   "baselines_usable": 1,
+   "seconds": 0.05,
+   "sec_per_segment": 0.008,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "VID_20261225_092628_641.mp4",
+   "segments": 1,
+   "note": "segment kam"
+  }
+ ],
+ "real_speech_perturbation": [
+  {
+   "file": "VID_20261225_092718_315.mp4",
+   "segments_used": 8,
+   "tested_segments": 8,
+   "control_unmodified": {
+    "neutral": 7,
+    "happy": 1
+   },
+   "perturbed": {
+    "louder_+12dB": {
+     "neutral": 5,
+     "shouting": 2,
+     "uncertain": 1
+    },
+    "quieter_-12dB": {
+     "neutral": 7,
+     "sad": 1
+    },
+    "pitch_+4st": {
+     "neutral": 6,
+     "happy": 1,
+     "uncertain": 1
+    },
+    "pitch_-4st": {
+     "neutral": 7,
+     "happy": 1
+    },
+    "unvoiced_noise": {
+     "whispering": 8
+    }
+   }
+  },
+  {
+   "file": "VID_20261225_092659_187.mp4",
+   "note": "segment kam"
+  },
+  {
+   "file": "VID_20261225_092628_641.mp4",
+   "note": "segment kam"
+  }
+ ],
+ "note": "Yorliqli emotsional audio YO'Q: aniqlik O'LCHANMAGAN. (B) — haqiqiy nutqning fizik o'zgartirilgan nusxalari, HAQIQIY emotsiya emas."
+}

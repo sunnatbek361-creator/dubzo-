@@ -1,0 +1,289 @@
+{
+ "n_clips": 10,
+ "rubberband_bor": true,
+ "stretch": [
+  {
+   "ratio": 1.0,
+   "engine": "rubberband",
+   "n": 10,
+   "flutter_ratio": 0.9984824043613976,
+   "jitter_ratio": 0.9944039211658702,
+   "clicks": 0.0,
+   "f0_shift_pct": 0.0,
+   "lag_ms": 0.0,
+   "out_over_in": 1.0000303292137969,
+   "tail_db": -20.102320913986297,
+   "flutter_ratio_max": 1.0075291314618546,
+   "jitter_ratio_max": 1.127596334027073
+  },
+  {
+   "ratio": 1.0,
+   "engine": "atempo",
+   "n": 10,
+   "flutter_ratio": 0.9984824043613976,
+   "jitter_ratio": 0.9944039211658702,
+   "clicks": 0.0,
+   "f0_shift_pct": 0.0,
+   "lag_ms": 0.0,
+   "out_over_in": 1.0000303292137969,
+   "tail_db": -20.102320913986297,
+   "flutter_ratio_max": 1.0075291314618546,
+   "jitter_ratio_max": 1.127596334027073
+  },
+  {
+   "ratio": 1.1,
+   "engine": "rubberband",
+   "n": 10,
+   "flutter_ratio": 1.0000551136248566,
+   "jitter_ratio": 0.9389208952400814,
+   "clicks": 0.0,
+   "f0_shift_pct": -0.15527950310558758,
+   "lag_ms": NaN,
+   "out_over_in": 0.9091185587073745,
+   "tail_db": -18.02927942982194,
+   "flutter_ratio_max": 1.4145784160255193,
+   "jitter_ratio_max": 1.4378936858368425
+  },
+  {
+   "ratio": 1.1,
+   "engine": "atempo",
+   "n": 10,
+   "flutter_ratio": 1.084060683574061,
+   "jitter_ratio": 1.0051415591405772,
+   "clicks": 0.0,
+   "f0_shift_pct": 0.0,
+   "lag_ms": NaN,
+   "out_over_in": 0.9091185587073745,
+   "tail_db": -18.241068608827447,
+   "flutter_ratio_max": 2.0110408704905485,
+   "jitter_ratio_max": 1.1011051385588575
+  },
+  {
+   "ratio": 1.2,
+   "engine": "rubberband",
+   "n": 10,
+   "flutter_ratio": 1.0988754316636853,
+   "jitter_ratio": 0.9109500833347199,
+   "clicks": 0.0,
+   "f0_shift_pct": -0.3105590062111807,
+   "lag_ms": NaN,
+   "out_over_in": 0.8333548315602837,
+   "tail_db": -18.745295361165432,
+   "flutter_ratio_max": 1.6579889385461402,
+   "jitter_ratio_max": 3.8183449626827946
+  },
+  {
+   "ratio": 1.2,
+   "engine": "atempo",
+   "n": 10,
+   "flutter_ratio": 1.012007093692904,
+   "jitter_ratio": 0.9147672852092579,
+   "clicks": 0.0,
+   "f0_shift_pct": 0.0,
+   "lag_ms": NaN,
+   "out_over_in": 0.8333636625471303,
+   "tail_db": -17.926446692570067,
+   "flutter_ratio_max": 1.8316258296402865,
+   "jitter_ratio_max": 1.7039685329689855
+  },
+  {
+   "ratio": 1.3,
+   "engine": "rubberband",
+   "n": 10,
+   "flutter_ratio": 0.9373037428269726,
+   "jitter_ratio": 0.9351052838908354,
+   "clicks": 0.0,
+   "f0_shift_pct": -0.6728778467908869,
+   "lag_ms": NaN,
+   "out_over_in": 0.7692522866918028,
+   "tail_db": -18.553298022222656,
+   "flutter_ratio_max": 1.6484339071668317,
+   "jitter_ratio_max": 3.1593587657417443
+  },
+  {
+   "ratio": 1.3,
+   "engine": "atempo",
+   "n": 10,
+   "flutter_ratio": 1.1064717434120503,
+   "jitter_ratio": 1.0099613878934741,
+   "clicks": 0.0,
+   "f0_shift_pct": 0.0,
+   "lag_ms": NaN,
+   "out_over_in": 0.7692522866918028,
+   "tail_db": -18.667258489232157,
+   "flutter_ratio_max": 1.5215394032139113,
+   "jitter_ratio_max": 3.8638732541171588
+  },
+  {
+   "ratio": 1.5,
+   "engine": "rubberband",
+   "n": 10,
+   "flutter_ratio": 0.9962485855361054,
+   "jitter_ratio": 0.9638381074569147,
+   "clicks": 0.0,
+   "f0_shift_pct": -0.3623188405797062,
+   "lag_ms": NaN,
+   "out_over_in": 0.7666075356095517,
+   "tail_db": -18.075621090491595,
+   "flutter_ratio_max": 1.6484339071668317,
+   "jitter_ratio_max": 3.1581946368949385
+  },
+  {
+   "ratio": 1.5,
+   "engine": "atempo",
+   "n": 10,
+   "flutter_ratio": 1.0557355329884568,
+   "jitter_ratio": 0.9402971061477146,
+   "clicks": 0.0,
+   "f0_shift_pct": 0.0,
+   "lag_ms": NaN,
+   "out_over_in": 0.7666075356095517,
+   "tail_db": -18.667258489232157,
+   "flutter_ratio_max": 1.5215394032139113,
+   "jitter_ratio_max": 1.3680518198129543
+  }
+ ],
+ "trim": [
+  {
+   "shakl": "keskin",
+   "yo'qotilgan_ms": 0.1
+  },
+  {
+   "shakl": "yumshoq 60 ms",
+   "yo'qotilgan_ms": 4.1
+  },
+  {
+   "shakl": "yumshoq 150 ms",
+   "yo'qotilgan_ms": 17.5
+  }
+ ],
+ "truncation": [
+  {
+   "kerakli_tezlik": 1.0,
+   "qo'llangan_omil": 1.0,
+   "slotdan_oshish_s": 0.0,
+   "chiqish_s": 3.76,
+   "kesilgan_nutq_%": 0.0
+  },
+  {
+   "kerakli_tezlik": 1.2,
+   "qo'llangan_omil": 1.2,
+   "slotdan_oshish_s": 0.0,
+   "chiqish_s": 3.13,
+   "kesilgan_nutq_%": 0.0
+  },
+  {
+   "kerakli_tezlik": 1.3,
+   "qo'llangan_omil": 1.3,
+   "slotdan_oshish_s": 0.0,
+   "chiqish_s": 2.89,
+   "kesilgan_nutq_%": 0.0
+  },
+  {
+   "kerakli_tezlik": 1.5,
+   "qo'llangan_omil": 1.34,
+   "slotdan_oshish_s": 0.3,
+   "chiqish_s": 2.81,
+   "kesilgan_nutq_%": 0.0
+  },
+  {
+   "kerakli_tezlik": 1.8,
+   "qo'llangan_omil": 1.55,
+   "slotdan_oshish_s": 0.34,
+   "chiqish_s": 2.43,
+   "kesilgan_nutq_%": 0.0
+  },
+  {
+   "kerakli_tezlik": 2.2,
+   "qo'llangan_omil": 1.55,
+   "slotdan_oshish_s": 0.72,
+   "chiqish_s": 2.43,
+   "kesilgan_nutq_%": 0.0
+  },
+  {
+   "kerakli_tezlik": 3.0,
+   "qo'llangan_omil": 1.55,
+   "slotdan_oshish_s": 1.17,
+   "chiqish_s": 2.43,
+   "kesilgan_nutq_%": 0.0
+  }
+ ],
+ "normalization": {
+  "n": 10,
+  "spread_before_dB": 4.05,
+  "spread_after_dB": 1.48,
+  "peak_after_max": 0.828
+ },
+ "drift": [
+  {
+   "k_tts_davomiylik": 1.0,
+   "segmentlar": 82,
+   "maks_kechikish_s": 0.0,
+   ">0.3s": 0,
+   ">1s": 0
+  },
+  {
+   "k_tts_davomiylik": 1.15,
+   "segmentlar": 82,
+   "maks_kechikish_s": 0.0,
+   ">0.3s": 0,
+   ">1s": 0
+  },
+  {
+   "k_tts_davomiylik": 1.3,
+   "segmentlar": 82,
+   "maks_kechikish_s": 0.0,
+   ">0.3s": 0,
+   ">1s": 0
+  },
+  {
+   "k_tts_davomiylik": 1.5,
+   "segmentlar": 82,
+   "maks_kechikish_s": 0.39,
+   ">0.3s": 1,
+   ">1s": 0
+  }
+ ],
+ "limiter": [
+  {
+   "kirish_peak": 0.5,
+   "peak_x1.25": 0.62,
+   "eski_chiqish_peak": 0.658,
+   "eski_>0.95_%": 0.0,
+   "eski_flutter": 1.0,
+   "yangi_chiqish_peak": 0.625,
+   "yangi_>0.95_%": 0.0,
+   "yangi_flutter": 1.0
+  },
+  {
+   "kirish_peak": 0.8,
+   "peak_x1.25": 1.0,
+   "eski_chiqish_peak": 1.0,
+   "eski_>0.95_%": 0.075,
+   "eski_flutter": 1.0,
+   "yangi_chiqish_peak": 0.95,
+   "yangi_>0.95_%": 0.0,
+   "yangi_flutter": 1.0
+  },
+  {
+   "kirish_peak": 0.9,
+   "peak_x1.25": 1.12,
+   "eski_chiqish_peak": 1.0,
+   "eski_>0.95_%": 0.184,
+   "eski_flutter": 1.01,
+   "yangi_chiqish_peak": 0.95,
+   "yangi_>0.95_%": 0.0,
+   "yangi_flutter": 1.01
+  },
+  {
+   "kirish_peak": 0.98,
+   "peak_x1.25": 1.23,
+   "eski_chiqish_peak": 1.0,
+   "eski_>0.95_%": 0.248,
+   "eski_flutter": 1.03,
+   "yangi_chiqish_peak": 0.95,
+   "yangi_>0.95_%": 0.0,
+   "yangi_flutter": 1.03
+  }
+ ]
+}

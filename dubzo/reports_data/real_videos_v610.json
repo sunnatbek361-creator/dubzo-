@@ -1,0 +1,410 @@
+[
+ {
+  "file": "VID_20261213_154930_534.mp4",
+  "dur_s": 35.4,
+  "segments": 9,
+  "segments_rejected_by_quality": 3,
+  "reject_reasons": {
+   "short_speech": 3,
+   "low_speech_ratio": 2,
+   "low_snr": 1,
+   "overlap_suspected": 1
+  },
+  "clusters": 4,
+  "labels_uncertain": 3,
+  "cluster_status": [
+   "tentative",
+   "tentative",
+   "confirmed",
+   "tentative"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 3.1,
+    "reasons": [
+     "f0_unstable"
+    ]
+   },
+   "1": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 3.0,
+    "reasons": [
+     "f0_unstable"
+    ]
+   },
+   "2": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 7.5,
+    "reasons": [
+     "f0_unstable"
+    ]
+   },
+   "3": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.2,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   }
+  },
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.25,
+   "cluster": 0.0,
+   "gender": 0.15
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "2.mp4",
+  "dur_s": 77.1,
+  "segments": 15,
+  "segments_rejected_by_quality": 8,
+  "reject_reasons": {
+   "short_speech": 4,
+   "overlap_suspected": 4
+  },
+  "clusters": 6,
+  "labels_uncertain": 8,
+  "cluster_status": [
+   "tentative",
+   "tentative",
+   "confirmed",
+   "tentative",
+   "tentative",
+   "tentative"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.3,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "1": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.5,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "2": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 3.7,
+    "reasons": [
+     "rules_no_agreement"
+    ]
+   },
+   "3": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.9,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "4": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.3,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "5": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.9,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   }
+  },
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.33,
+   "cluster": 0.0,
+   "gender": 0.12
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "VID_20261213_154936_920.mp4",
+  "dur_s": 66.9,
+  "segments": 11,
+  "segments_rejected_by_quality": 4,
+  "reject_reasons": {
+   "short_speech": 3,
+   "low_speech_ratio": 1,
+   "low_snr": 1,
+   "overlap_suspected": 1
+  },
+  "clusters": 6,
+  "labels_uncertain": 4,
+  "cluster_status": [
+   "tentative",
+   "confirmed",
+   "tentative",
+   "tentative",
+   "tentative",
+   "tentative"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.7,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "1": {
+    "label": "male",
+    "mode": "rules_uncalibrated",
+    "calibrated": false,
+    "speech_s": 6.2,
+    "reasons": []
+   },
+   "2": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 2.4,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "3": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.5,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "4": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 2.8,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "5": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.4,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   }
+  },
+  "whole_video_verdict": "male",
+  "timing_s": {
+   "segment_features": 0.27,
+   "cluster": 0.0,
+   "gender": 0.17
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "I_Rule_the_Wasteland_Harem.mp4",
+  "dur_s": 82.8,
+  "segments": 16,
+  "segments_rejected_by_quality": 13,
+  "reject_reasons": {
+   "overlap_suspected": 12,
+   "short_speech": 8,
+   "low_speech_ratio": 5,
+   "low_snr": 8,
+   "few_voiced_frames": 1
+  },
+  "clusters": 3,
+  "labels_uncertain": 13,
+  "cluster_status": [
+   "tentative",
+   "tentative",
+   "tentative"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.1,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "1": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 2.1,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "2": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.3,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   }
+  },
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.42,
+   "cluster": 0.0,
+   "gender": 0.05
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "3.mp4",
+  "dur_s": 133.5,
+  "segments": 16,
+  "segments_rejected_by_quality": 11,
+  "reject_reasons": {
+   "short_speech": 4,
+   "low_speech_ratio": 3,
+   "low_snr": 3,
+   "overlap_suspected": 11
+  },
+  "clusters": 4,
+  "labels_uncertain": 11,
+  "cluster_status": [
+   "tentative",
+   "tentative",
+   "tentative",
+   "confirmed"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 2.9,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "1": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.1,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "2": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.1,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "3": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 3.2,
+    "reasons": [
+     "rules_no_agreement"
+    ]
+   }
+  },
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.55,
+   "cluster": 0.0,
+   "gender": 0.12
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "VID_20261213_154940_598.mp4",
+  "dur_s": 60.8,
+  "segments": 8,
+  "segments_rejected_by_quality": 6,
+  "reject_reasons": {
+   "short_speech": 3,
+   "overlap_suspected": 3,
+   "low_snr": 1
+  },
+  "clusters": 2,
+  "labels_uncertain": 6,
+  "cluster_status": [
+   "tentative",
+   "tentative"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.1,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "1": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 1.4,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   }
+  },
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.15,
+   "cluster": 0.0,
+   "gender": 0.03
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ }
+]

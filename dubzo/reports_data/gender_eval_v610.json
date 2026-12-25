@@ -1,0 +1,825 @@
+{
+ "data": "SYNTHETIC \u2014 real, yorliqli audio natijasi EMAS",
+ "n_per_suite": 20,
+ "model_train_speakers": 111,
+ "temperature": 1.6,
+ "suites": {
+  "male": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 18,
+      "female": 0,
+      "uncertain": 2
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.9,
+    "abstention_rate": 0.1,
+    "male": {
+     "precision": 1.0,
+     "recall": 0.9,
+     "f1": 0.947
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": 0.0
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 19,
+      "female": 0,
+      "uncertain": 1
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.95,
+    "abstention_rate": 0.05,
+    "male": {
+     "precision": 1.0,
+     "recall": 0.95,
+     "f1": 0.974
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": 0.0
+   }
+  },
+  "female": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 1,
+      "female": 9,
+      "uncertain": 10
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.5,
+    "abstention_rate": 0.5,
+    "male": {
+     "precision": 0.0,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": 1.0,
+     "recall": 0.45,
+     "f1": 0.621
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 1,
+    "wrong_decision_rate_of_decided": 0.1
+   }
+  },
+  "child": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 20,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 20,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   }
+  },
+  "male_low": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 19,
+      "female": 0,
+      "uncertain": 1
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.95,
+    "abstention_rate": 0.05,
+    "male": {
+     "precision": 1.0,
+     "recall": 0.95,
+     "f1": 0.974
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": 0.0
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 20,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 1.0,
+    "abstention_rate": 0.0,
+    "male": {
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": 0.0
+   }
+  },
+  "male_high": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 5,
+      "female": 0,
+      "uncertain": 15
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.25,
+    "abstention_rate": 0.75,
+    "male": {
+     "precision": 1.0,
+     "recall": 0.25,
+     "f1": 0.4
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": 0.0
+   }
+  },
+  "female_low": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 2,
+      "female": 4,
+      "uncertain": 14
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.3,
+    "abstention_rate": 0.7,
+    "male": {
+     "precision": 0.0,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": 1.0,
+     "recall": 0.2,
+     "f1": 0.333
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 2,
+    "wrong_decision_rate_of_decided": 0.333
+   }
+  },
+  "female_high": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   }
+  },
+  "male_noisy": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   }
+  },
+  "female_noisy": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": 0.0,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 0,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   }
+  },
+  "child_noisy": {
+   "rules": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 20,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   },
+   "nb_synthetic": {
+    "n": 20,
+    "confusion": {
+     "male": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "female": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 0
+     },
+     "child": {
+      "male": 0,
+      "female": 0,
+      "uncertain": 20
+     }
+    },
+    "coverage": 0.0,
+    "abstention_rate": 1.0,
+    "male": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "female": {
+     "precision": null,
+     "recall": null,
+     "f1": null
+    },
+    "child_forced_to_adult": 0,
+    "child_n": 20,
+    "adult_wrong_decisions": 0,
+    "wrong_decision_rate_of_decided": null
+   }
+  }
+ },
+ "pooled_clean": {
+  "rules": {
+   "n": 140,
+   "confusion": {
+    "male": {
+     "male": 37,
+     "female": 0,
+     "uncertain": 23
+    },
+    "female": {
+     "male": 0,
+     "female": 0,
+     "uncertain": 60
+    },
+    "child": {
+     "male": 0,
+     "female": 0,
+     "uncertain": 20
+    }
+   },
+   "coverage": 0.264,
+   "abstention_rate": 0.736,
+   "male": {
+    "precision": 1.0,
+    "recall": 0.617,
+    "f1": 0.763
+   },
+   "female": {
+    "precision": null,
+    "recall": 0.0,
+    "f1": null
+   },
+   "child_forced_to_adult": 0,
+   "child_n": 20,
+   "adult_wrong_decisions": 0,
+   "wrong_decision_rate_of_decided": 0.0
+  },
+  "nb_synthetic": {
+   "n": 140,
+   "confusion": {
+    "male": {
+     "male": 44,
+     "female": 0,
+     "uncertain": 16
+    },
+    "female": {
+     "male": 3,
+     "female": 13,
+     "uncertain": 44
+    },
+    "child": {
+     "male": 0,
+     "female": 0,
+     "uncertain": 20
+    }
+   },
+   "coverage": 0.429,
+   "abstention_rate": 0.571,
+   "male": {
+    "precision": 0.936,
+    "recall": 0.733,
+    "f1": 0.822
+   },
+   "female": {
+    "precision": 1.0,
+    "recall": 0.217,
+    "f1": 0.356
+   },
+   "child_forced_to_adult": 0,
+   "child_n": 20,
+   "adult_wrong_decisions": 3,
+   "wrong_decision_rate_of_decided": 0.05
+  }
+ },
+ "ece_nb_synthetic_all_top1": 0.073,
+ "reliability_n": 110,
+ "seconds": 26.5
+}

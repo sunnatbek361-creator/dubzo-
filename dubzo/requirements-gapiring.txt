@@ -1,0 +1,5 @@
+# Gapiring — Gapi'ning mahalliy o'zbekcha TTS kutubxonasi (ixtiyoriy zaxira; onnxruntime tufayli og'ir).
+# Bulut Gapi uchun bu KERAK EMAS (faqat GAPI_API_TOKEN).
+# Litsenziya: kod MIT, model/ovozlar CC BY 4.0 — kredit: "Gapiring by Gapi (Kyutai Pocket TTS asosida)".
+# Versiyani o'zingiz tekshirib qadamlang (pip index versions gapiring):
+gapiring

@@ -1,0 +1,252 @@
+"""v6.12 — dublyaj treki yig'ish va asl nutqni "darvoza" bilan bostirish (faqat bepul: numpy + ffmpeg).
+
+build_track_v2: har klip O'Z vaqt kodida (eski build_track ustma-ust klipni KETMA-KET surib, sinxronni buzardi). Turli spikerlar overlapi
+aralashtiriladi (qo'shiladi); bir spikerning ustma-ust klipi ko'pi bilan MAX_DELAY ga suriladi (kumulyativ siljish YO'Q).
+speech_gate: asl audioning NUTQ polosasi (100-4200 Hz) FAQAT dublyaj qilingan segmentlar oynasida (-30 dB) bostiriladi; oynadan tashqarida musiqa/effektlar
+to'liq saqlanadi. Bu "keep" usulida inglizcha nutq 0.6 balandlikda qolib ketishi muammosini (v6.11) yopadi.
+Chegara (ochiq): nutq polosasidagi musiqa/effektlar ham oyna ichida bostiriladi; diarizatsiya/STT chegarasi noaniq bo'lsa nutq oyna chetida eshitilishi mumkin (pad bilan kamaytirilgan).
+"""
+from __future__ import annotations
+
+import logging
+import math
+import subprocess
+import wave
+from pathlib import Path
+
+import numpy as np
+
+log = logging.getLogger("mixer")
+MAX_DELAY = 0.8            # bir spiker klipi ustma-ust tushsa ko'pi bilan shuncha suriladi (soniya)
+PAD_PRE, PAD_POST = 0.10, 0.20
+FADE = 0.045
+
+
+def read_wav(path, sr: int | None = None) -> tuple[np.ndarray, int]:
+    with wave.open(str(path), "rb") as r:
+        n, ch, w, fr = r.getnframes(), r.getnchannels(), r.getsampwidth(), r.getframerate()
+        raw = r.readframes(n)
+    if w != 2:
+        raise ValueError("faqat 16-bit WAV")
+    a = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if ch > 1:
+        a = a.reshape(-1, ch).mean(axis=1)
+    if sr and fr != sr:
+        raise ValueError(f"chastota mos emas {fr}!={sr}")
+    return a, fr
+
+
+def write_wav(path, x: np.ndarray, sr: int, channels: int = 1):
+    """channels=2: bir xil signal ikkala kanalga (maska uchun — mono->stereo 'upmix' maskani -3 dB ga tushirib yubormasligi kerak)."""
+    y = np.clip(x, -1.0, 1.0)
+    if channels > 1:
+        y = np.repeat(y[:, None], channels, axis=1).reshape(-1)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((y * 32767.0).astype("<i2").tobytes())
+
+
+def clip_stats(x: np.ndarray, sr: int) -> dict:
+    """Klip sifati: davomiylik, RMS (dBFS), cho'qqi, kesilgan (clipping) ulushi, faol nutq ulushi."""
+    if x.size == 0:
+        return {"dur": 0.0, "rms_db": -120.0, "peak": 0.0, "clip_pct": 0.0, "active": 0.0}
+    rms = float(np.sqrt(np.mean(x ** 2)))
+    hop = max(int(0.02 * sr), 1)
+    n = len(x) // hop
+    act = 0.0
+    if n:
+        e = np.sqrt(np.mean(x[: n * hop].reshape(n, hop) ** 2, axis=1))
+        act = float(np.mean(e > max(1e-3, 0.1 * float(e.max())))) if e.max() > 0 else 0.0
+    return {"dur": round(len(x) / sr, 3), "rms_db": round(20 * math.log10(max(rms, 1e-6)), 1), "peak": round(float(np.abs(x).max()), 4),
+            "clip_pct": round(100.0 * float(np.mean(np.abs(x) >= 0.999)), 3), "active": round(act, 3)}
+
+
+def validate_clip(path, min_dur: float = 0.15, min_rms_db: float = -55.0, max_clip_pct: float = 1.0) -> tuple[bool, str, dict]:
+    """TTS/klip yaroqlimi: mavjud, bo'sh emas, o'qiladi, davomiylik, jim emas, kesilib ketmagan. Qiymat: (ok, sabab, statistika)."""
+    try:
+        p = Path(path)
+        if not p.exists():
+            return False, "missing", {}
+        if p.stat().st_size < 200:
+            return False, "empty_file", {}
+        x, sr = read_wav(p)
+    except Exception as e:  # noqa: BLE001
+        return False, "unreadable:" + type(e).__name__, {}
+    st = clip_stats(x, sr)
+    if st["dur"] < min_dur:
+        return False, "too_short", st
+    if st["rms_db"] < min_rms_db or st["active"] < 0.05:
+        return False, "silent", st
+    if st["clip_pct"] > max_clip_pct:
+        return False, "clipped", st
+    if not np.isfinite(x).all():
+        return False, "nan", st
+    return True, "", st
+
+
+def build_track_v2(items: list[dict], total_s: float, out: str, sr: int, max_delay: float = MAX_DELAY) -> list[dict]:
+    """items: [{idx, start, path, speaker}] -> out WAV. Qaytaradi har klip hisobotini (joylashgan vaqt, kechikish, overlap, RMS)."""
+    n_total = int(round((total_s + 0.1) * sr))
+    buf = np.zeros(n_total + sr * 5, dtype=np.float32)
+    report, last_end = [], {}
+    placed: list[tuple[int, int, str]] = []
+    for it in sorted(items, key=lambda d: (d["start"], d.get("idx", 0))):
+        try:
+            x, fsr = read_wav(it["path"])
+            if fsr != sr:
+                raise ValueError("sr")
+        except Exception as e:  # noqa: BLE001
+            report.append({"idx": it.get("idx"), "ok": False, "reason": "unreadable:" + type(e).__name__})
+            continue
+        want = int(round(it["start"] * sr))
+        sp = it.get("speaker", "")
+        st = want
+        if sp in last_end and last_end[sp] > want:                       # bir spiker o'ziga ustma-ust tushmasin (cheklangan surish)
+            st = min(last_end[sp], want + int(max_delay * sr))
+        delay = (st - want) / sr
+        end = st + len(x)
+        if end > len(buf):
+            buf = np.concatenate([buf, np.zeros(end - len(buf) + sr, dtype=np.float32)])
+        ov = any(a < end and st < b and s2 != sp for a, b, s2 in placed)
+        g = 0.85 if ov else 1.0                                          # boshqa spiker bilan overlapda biroz pasaytiriladi (yig'indi sig'ishi uchun)
+        buf[st:end] += x * g
+        placed.append((st, end, sp))
+        last_end[sp] = max(last_end.get(sp, 0), end)
+        report.append({"idx": it.get("idx"), "ok": True, "start": round(st / sr, 3), "want": round(want / sr, 3), "delay": round(delay, 3),
+                       "end": round(end / sr, 3), "overlap": ov, **clip_stats(x, sr)})
+    buf = buf[:max(n_total, int(max((r.get("end", 0) for r in report if r.get("ok")), default=0) * sr) + 1)]
+    pk = float(np.abs(buf).max()) if buf.size else 0.0
+    if pk > 0.97:                                                         # yumshoq limiter: kesilish (clipping) o'rniga
+        buf = np.tanh(buf / pk * 1.2) / math.tanh(1.2) * 0.97
+    write_wav(out, buf, sr)
+    return report
+
+
+def merge_windows(wins: list[tuple[float, float]], total_s: float) -> list[tuple[float, float]]:
+    ws = sorted((max(0.0, a - PAD_PRE), min(total_s, b + PAD_POST)) for a, b in wins if b > a)
+    out: list[list[float]] = []
+    for a, b in ws:
+        if out and a <= out[-1][1] + 0.05:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def gate_mask(windows: list[tuple[float, float]], total_s: float, gain: float, sr: int = 16000, fade: float = FADE) -> np.ndarray:
+    """1.0 — oynadan tashqarida, `gain` — oyna ichida; chetlari `fade` soniya chiziqli (tiq yo'q)."""
+    n = int(math.ceil((total_s + 0.5) * sr))
+    m = np.ones(n, dtype=np.float32)
+    f = max(int(fade * sr), 1)
+    for a, b in windows:
+        i, j = int(a * sr), min(int(b * sr), n)
+        if j <= i:
+            continue
+        m[i:j] = np.minimum(m[i:j], gain)
+        lo = max(i - f, 0)
+        if i > lo:
+            m[lo:i] = np.minimum(m[lo:i], np.linspace(1.0, gain, i - lo, dtype=np.float32))
+        hi = min(j + f, n)
+        if hi > j:
+            m[j:hi] = np.minimum(m[j:hi], np.linspace(gain, 1.0, hi - j, dtype=np.float32))
+    return m
+
+
+def make_gated_bg(video: str, windows: list[tuple[float, float]], out: str, wd: Path, total_s: float, db: float = -30.0, side: float = 0.35,
+                  runner=None) -> str | None:
+    """Asl audio -> 'nutq darvozasi' qo'llangan 48k stereo WAV (musiqa/effekt oyna tashqarisida o'zgarmaydi). Xato -> None (eski usulga qaytiladi)."""
+    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True))
+    wd = Path(wd)
+    try:
+        wins = merge_windows(windows, total_s)
+        if not wins:
+            return None
+        g_mid = 10 ** (db / 20.0)
+        m1, m2 = wd / "gate_mid.wav", wd / "gate_side.wav"
+        write_wav(m1, gate_mask(wins, total_s, g_mid), 16000, channels=2)
+        write_wav(m2, gate_mask(wins, total_s, max(side, g_mid)), 16000, channels=2)
+        fmt = "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo"
+        fc = (f"[0:a]{fmt},acrossover=split=100 4200[lo][mid][hi];"
+              f"[1:a]{fmt}[mm];[2:a]{fmt},asplit=2[sa][sb];"
+              "[mid][mm]amultiply[midg];[lo][sa]amultiply[log];[hi][sb]amultiply[hig];"
+              "[log][midg][hig]amix=inputs=3:duration=first:normalize=0[a]")
+        run(["ffmpeg", "-y", "-i", video, "-i", str(m1), "-i", str(m2), "-filter_complex", fc, "-map", "[a]", "-t", f"{total_s + 0.1:.3f}", "-c:a", "pcm_s16le", out])
+        return out if Path(out).exists() and Path(out).stat().st_size > 1000 else None
+    except Exception as e:  # noqa: BLE001
+        log.warning("nutq darvozasi qurilmadi (eski usul): %s", type(e).__name__)
+        return None
+
+
+def decode_mono(path: str, sr: int = 16000, runner=None) -> np.ndarray:
+    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True))
+    r = run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"])
+    return np.frombuffer(r.stdout, dtype="<i2").astype(np.float32) / 32768.0
+
+
+def band_rms_db(x: np.ndarray, a: float, b: float, sr: int = 16000, lo: float = 100.0, hi: float = 4200.0) -> float:
+    """[a,b] oynadagi nutq polosasi (lo-hi Hz) RMS, dBFS (FFT; scipy kerak emas)."""
+    seg = x[int(a * sr): int(b * sr)]
+    if seg.size < 256:
+        return -120.0
+    spec = np.fft.rfft(seg * np.hanning(len(seg)))
+    f = np.fft.rfftfreq(len(seg), 1 / sr)
+    p = (np.abs(spec[(f >= lo) & (f <= hi)]) ** 2).sum() / (len(seg) ** 2) * 2
+    return round(10 * math.log10(max(p, 1e-12)), 1)
+
+
+def verify_output(final_video: str, windows: list[tuple[float, float]], runner=None, min_db: float = -50.0, sync_tol: float = 0.30) -> dict:
+    """Mikslangan videoni tekshiradi: audio bor, davomiyligi video bilan mos (A/V sinxron), har dublyaj oynasida nutq energiyasi bor."""
+    out = {"ok": True, "problems": [], "empty_windows": [], "av_diff": None}
+    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True, text=True))
+    try:
+        def dur(sel):
+            r = run(["ffprobe", "-v", "error", "-select_streams", sel, "-show_entries", "stream=duration", "-of", "csv=p=0", final_video])
+            v = (r.stdout or "").strip().splitlines()
+            return float(v[0]) if v and v[0] not in ("N/A", "") else None
+        dv, da = dur("v:0"), dur("a:0")
+        if da is None:
+            out["problems"].append("audio treki yo'q")
+        elif dv is not None:
+            out["av_diff"] = round(abs(dv - da), 3)
+            if out["av_diff"] > sync_tol:
+                out["problems"].append(f"A/V davomiylik farqi {out['av_diff']} s")
+    except Exception as e:  # noqa: BLE001
+        out["problems"].append("ffprobe:" + type(e).__name__)
+    try:
+        x = decode_mono(final_video)
+        for a, b in windows:
+            if band_rms_db(x, a, b) < min_db:
+                out["empty_windows"].append((round(a, 2), round(b, 2)))
+    except Exception as e:  # noqa: BLE001
+        out["problems"].append("decode:" + type(e).__name__)
+    if out["empty_windows"]:
+        out["problems"].append(f"{len(out['empty_windows'])} oynada dublyaj ovozi yo'q")
+    out["ok"] = not out["problems"]
+    return out
+
+
+def validate_any(path, runner=None, **kw) -> tuple[bool, str, dict]:
+    """Har qanday format (mp3/wav/ogg): ffmpeg bilan 16 kHz mono ga o'girib, validate_clip mantiqi bilan tekshiradi (TTS chiqishi mp3 bo'lishi mumkin)."""
+    p = Path(path) if path else None
+    if p is None or not p.exists():
+        return False, "missing", {}
+    if p.stat().st_size < 200:
+        return False, "empty_file", {}
+    if p.suffix.lower() == ".wav":
+        ok, why, st = validate_clip(p, **kw)
+        if ok or why not in ("unreadable:ValueError",):
+            return ok, why, st
+    try:
+        x = decode_mono(str(p), 16000, runner)
+    except Exception as e:  # noqa: BLE001
+        return False, "unreadable:" + type(e).__name__, {}
+    st = clip_stats(x, 16000)
+    if st["dur"] < kw.get("min_dur", 0.15):
+        return False, "too_short", st
+    if st["rms_db"] < kw.get("min_rms_db", -55.0) or st["active"] < 0.05:
+        return False, "silent", st
+    if st["clip_pct"] > kw.get("max_clip_pct", 1.0):
+        return False, "clipped", st
+    return True, "", st
