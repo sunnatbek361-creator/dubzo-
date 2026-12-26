@@ -124,6 +124,10 @@ class Seg:
     voice: str = ""
     clip: str = ""
     overlap: bool = False
+    src_by: str = "stt"                  # v6.16: matn manbai: stt | sub | ocr | stt+sub | stt+ocr
+    src_status: str = "ok"               # v6.16: ok | conflict | unreliable (manba zid/ishonchsiz — dublyaj QILINMAYDI, matn majburan qabul qilinmaydi)
+    src_note: str = ""
+    src_alt: str = ""
     emotion: dict = field(default_factory=dict)          # v6.14: emotsiya natijasi (personaj ID dan ALOHIDA)
     notes: list = field(default_factory=list)
 
@@ -141,6 +145,8 @@ class Seg:
             return "admin_skipped"
         if self.lang_status in ("uncertain_language", "unsupported_language"):
             return "uncertain_language"
+        if self.src_status in ("conflict", "unreliable"):
+            return "source_" + self.src_status
         if self.spk_status == "waiting_admin" or self.voice_status == "waiting_admin":
             return "waiting_admin"
         if self.tr_status == "pending" or self.tts_status == "pending":
@@ -228,6 +234,8 @@ class Ledger:
             "unaccounted": fin.get("unaccounted", 0),
             "uncertain_language": fin.get("uncertain_language", 0),
             "waiting_admin": fin.get("waiting_admin", 0),
+            "source_problem": fin.get("source_conflict", 0) + fin.get("source_unreliable", 0),
+            "source_by": dict(Counter(s.src_by for s in d)),
             "admin_skipped": fin.get("admin_skipped", 0),
             "mix_failed": sum(1 for s in d if s.mix_status == "failed"),
             "overlap_segments": sum(1 for s in d if s.overlap),
@@ -240,7 +248,8 @@ class Ledger:
         return {"summary": self.summary(), "meta": self.meta, "events": self.events[-200:],
                 "segments": [{"idx": s.idx, "start": round(s.start, 3), "end": round(s.end, 3), "speaker": s.speaker, "char": s.char, "kind": s.kind,
                               "src_lang": s.src_lang, "src": s.text, "tr": s.tr, "tr_status": s.tr_status, "tr_reason": s.tr_reason, "tts_status": s.tts_status,
-                              "tts_reason": s.tts_reason, "voice": s.voice, "final": s.final, "overlap": s.overlap, "emotion": s.emotion} for s in self.segs]}
+                              "tts_reason": s.tts_reason, "voice": s.voice, "final": s.final, "overlap": s.overlap, "emotion": s.emotion,
+                              "src_by": s.src_by, "src_status": s.src_status, "src_note": s.src_note, "src_alt": s.src_alt[:80]} for s in self.segs]}
 
 
 # ---------------------------------------------------------------- yakuniy QA
@@ -251,26 +260,33 @@ class QAReport:
     reasons: list
     problems: list                      # [(idx, speaker, final, sabab)]
     gate: str = "strict"
+    warnings: list = field(default_factory=list)      # v6.16: tayyorlikni to'xtatmaydigan, lekin ko'rsatiladigan ogohlantirishlar
 
     def text(self) -> str:
         c = self.counts
         head = (f"Dublyaj QA: aniqlangan {c['detected_segments']} (dialog {c['dialog_segments']}), tarjima {c['translated_segments']}, "
                 f"TTS {c['tts_created_segments']}, TTS xato {c['tts_failed_segments']}, dublyajsiz {c['undubbed_dialogs']}, original tilda qolgan {c['original_language_remaining']}")
         if self.ready:
-            return head + " — TAYYOR"
+            return head + " — TAYYOR" + (" (ogohlantirish: " + "; ".join(self.warnings) + ")" if self.warnings else "")
         return head + " — TAYYOR EMAS: " + "; ".join(self.reasons[:4]) + (" | " + "; ".join(f"#{i}({sp or '?'}):{f}/{why}" for i, sp, f, why in self.problems[:8]) if self.problems else "")
 
 
-def final_qa(ledger: Ledger, gate: str = "strict", allow_undubbed_pct: float = 0.0) -> QAReport:
+def final_qa(ledger: Ledger, gate: str = "strict", allow_undubbed_pct: float = 0.0, source_tol_pct: float = 0.0) -> QAReport:
     """Barcha dialog segmentlari hisobda bo'lmaguncha 'tayyor' EMAS. gate: strict (standart) | warn (qisman natija ruxsat, lekin hisobotda)."""
     c = ledger.summary()
-    reasons, problems = [], []
+    reasons, problems, warnings = [], [], []
     if c["unaccounted"]:
         reasons.append(f"{c['unaccounted']} segment hisobga olinmagan")
     if c["waiting_admin"]:
         reasons.append(f"{c['waiting_admin']} segment admin tasdig'ini kutmoqda (WAITING_ADMIN_REVIEW)")
     if c["uncertain_language"]:
         reasons.append(f"{c['uncertain_language']} segment tili aniqlanmagan/qo'llab-quvvatlanmaydi (UNCERTAIN_LANGUAGE)")
+    if c.get("source_problem"):
+        msg = f"{c['source_problem']} segment matni ishonchsiz yoki ovoz/subtitr zid (majburan qabul qilinmadi, dublyajsiz)"
+        if 100.0 * c["source_problem"] / max(c["dialog_segments"], 1) <= source_tol_pct:
+            warnings.append(msg)                 # v6.16: kichik ulush (sozlanadi) butun videoni to'xtatmaydi; segmentlar baribir dublyajsiz va ro'yxatda
+        else:
+            reasons.append(msg)
     if c["mix_failed"]:
         reasons.append(f"{c['mix_failed']} segment miksda yaroqsiz")
     if c["original_language_remaining"]:
@@ -290,7 +306,7 @@ def final_qa(ledger: Ledger, gate: str = "strict", allow_undubbed_pct: float = 0
             ready = True                                     # qisman natija ruxsat (admin tanlovi) — hisobotda ko'rsatiladi
         elif allow_undubbed_pct > 0 and pct <= allow_undubbed_pct and not c["original_language_remaining"]:
             ready = True
-    return QAReport(ready, c, reasons, problems, gate)
+    return QAReport(ready, c, reasons, problems, gate, warnings)
 
 
 # ---------------------------------------------------------------- tarjima: qayta urinish (faqat yaroqsizlari, takrorsiz)
@@ -398,6 +414,9 @@ def robust_transcribe(path: str, transcribe_fn, vad_fn=None, cut_fn=None, retrie
             if seg:
                 break
             meta["errors"].append("empty_transcript")
+            if a >= 1:                      # v6.16: bo'sh javob xato EMAS (past ovoz/musiqa) — 2 urinishdan keyin 12 s kutmay, VAD bo'laklari/subtitrga o'tamiz
+                break
+            continue
         except Exception as e:  # noqa: BLE001
             meta["errors"].append(type(e).__name__ + ":" + str(e)[:80])
         sleep(min(2.0 * (a + 1), 6.0))

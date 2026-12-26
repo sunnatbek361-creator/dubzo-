@@ -62,3 +62,15 @@ Admin buyruqlari: `/charwhy c<ID>` (qaror dalillari + 6 maydon), `/charsuggest <
 | `EMOTION_MODE` | `detect` | `off` \| `detect` (faqat yozadi) \| `apply` (TTS parametrlariga qo'llaydi) |
 | `EMOTION_MAX_RATE` / `EMOTION_MAX_PITCH` | `12` / `8` | Emotsiya tufayli tezlik (%) va pitch (Hz) maksimal siljishi |
 | `STT_NORM` | `0` | v6.15: `1` = STT MP3 ga `dynaudnorm` (past ovoz). 3 real videoda daraja o'zgarishi ≈ −2…+1 dB; STT aniqligiga ta'siri o'lchanmagan — A/B sinovsiz yoqmang |
+
+## v6.16 — subtitr zaxirasi va tez tarjima (hech biri maxfiy emas)
+
+| O'zgaruvchi | Standart | Ma'nosi |
+|---|---|---|
+| `SUB_MODE` | `fallback` | `off` = o'chiq; `fallback` = ichki subtitr/OCR faqat STT bo'sh, qoplami past (<50 % nutq vaqti) yoki ishonchsiz bo'lsa; `fuse` = har doim ichki subtitr bilan birlashtiradi (ovoz va subtitr zid bo'lsa segment dublyaj qilinmaydi) |
+| `SUB_OCR` | `auto` | `auto` = ichki subtitr yo'q VA zaxira kerak bo'lsa videoga yozilgan subtitrni OCR (Tesseract) bilan o'qiydi; `off` = hech qachon |
+| `SUB_OCR_LANGS` | `eng` | Tesseract tillari (`eng`, `eng+rus`…); o'rnatilgan tillar ichidan |
+| `SUB_OCR_BUDGET_S` | `90` | OCR vaqt byudjeti (5–600 s); real videolarda 77–91 s videoga ≈25–37 s ketdi |
+| `QA_SOURCE_TOL_PCT` | `10` | Ovoz/subtitr zid yoki ishonchsiz segmentlar ulushi shundan oshmasa video to'xtatilmaydi (ular dublyajsiz, hisobotda); `0` = har biri to'xtatadi |
+| `TR_PARALLEL` | `3` | Bir vaqtda parallel tarjima chunklari (1–6; `1` = eski ketma-ket). Groq limiti (429) bo'lsa kamaytiring |
+Tesseract tizim paketi kerak (`tesseract-ocr` + til paketlari) va `opencv-python-headless`, `pytesseract` (requirements ga qarang). Ular yo'q bo'lsa OCR "mavjud emas" deb hisobotda ko'rsatiladi va STT/ichki subtitr yo'li ishlayveradi.

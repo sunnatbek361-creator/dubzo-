@@ -1,0 +1,160 @@
+{
+ "root": "/tmp/v4/dubzo",
+ "runs": [
+  {
+   "file": "VID_20261225_092718_315.mp4",
+   "ok_runs": 1,
+   "total_s": [
+    42.83
+   ],
+   "median_total_s": 42.83,
+   "first": {
+    "file": "VID_20261225_092718_315.mp4",
+    "total_s": 42.83,
+    "error": null,
+    "output": true,
+    "dialogs": 25,
+    "dubbed": 25,
+    "source_by": {
+     "ocr": 25
+    },
+    "qa_ready": true,
+    "timings": {
+     "stt": 0.759,
+     "subs": 35.668,
+     "translation": 0.001,
+     "tts": 0.006,
+     "mux": 2.718,
+     "total": 42.455
+    },
+    "subs": {
+     "engaged": true,
+     "seconds": {
+      "embedded": 0.044,
+      "ocr": 35.419,
+      "fuse": 0.0
+     },
+     "reason": "STT nutq topmadi",
+     "ocr": {
+      "cues": 27,
+      "rejected": 127,
+      "runs": 154,
+      "note": "",
+      "ocr_calls": 213,
+      "filtered_implausible": 2
+     }
+    },
+    "av_diff_s": 0.1,
+    "verify_ok": true
+   }
+  },
+  {
+   "file": "VID_20261225_092659_187.mp4",
+   "ok_runs": 1,
+   "total_s": [
+    16.72
+   ],
+   "median_total_s": 16.72,
+   "first": {
+    "file": "VID_20261225_092659_187.mp4",
+    "total_s": 16.72,
+    "error": null,
+    "output": true,
+    "dialogs": 10,
+    "dubbed": 10,
+    "source_by": {
+     "ocr": 10
+    },
+    "qa_ready": true,
+    "timings": {
+     "stt": 0.414,
+     "subs": 12.692,
+     "translation": 0.001,
+     "tts": 0.005,
+     "mux": 1.795,
+     "total": 16.433
+    },
+    "subs": {
+     "engaged": true,
+     "seconds": {
+      "embedded": 0.049,
+      "ocr": 12.629,
+      "fuse": 0.0
+     },
+     "reason": "STT nutq topmadi",
+     "ocr": {
+      "cues": 20,
+      "rejected": 33,
+      "runs": 57,
+      "note": "",
+      "ocr_calls": 83,
+      "filtered_implausible": 10
+     }
+    },
+    "av_diff_s": 0.021,
+    "verify_ok": true
+   }
+  },
+  {
+   "file": "2.mp4",
+   "ok_runs": 1,
+   "total_s": [
+    31.26
+   ],
+   "median_total_s": 31.26,
+   "first": {
+    "file": "2.mp4",
+    "total_s": 31.26,
+    "error": null,
+    "output": true,
+    "dialogs": 27,
+    "dubbed": 27,
+    "source_by": {
+     "ocr": 27
+    },
+    "qa_ready": true,
+    "timings": {
+     "stt": 0.832,
+     "subs": 24.595,
+     "translation": 0.001,
+     "tts": 0.014,
+     "mux": 2.15,
+     "total": 30.893
+    },
+    "subs": {
+     "engaged": true,
+     "seconds": {
+      "embedded": 0.049,
+      "ocr": 24.531,
+      "fuse": 0.0
+     },
+     "reason": "STT nutq topmadi",
+     "ocr": {
+      "cues": 27,
+      "rejected": 53,
+      "runs": 84,
+      "note": "",
+      "ocr_calls": 145,
+      "filtered_implausible": 0
+     }
+    },
+    "av_diff_s": 0.1,
+    "verify_ok": true
+   }
+  },
+  {
+   "file": "VID_20261225_092628_641.mp4",
+   "ok_runs": 0,
+   "total_s": [
+    1.26
+   ],
+   "median_total_s": 1.26,
+   "first": {
+    "file": "VID_20261225_092628_641.mp4",
+    "total_s": 1.26,
+    "error": "Nutq ham, subtitr ham topilmadi",
+    "output": false
+   }
+  }
+ ]
+}

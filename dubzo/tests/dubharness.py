@@ -216,7 +216,7 @@ def run_dub(world: World, workdir=None, settings: dict | None = None, mutate_vid
     src = tmp / "in.mp4"
     if not src.exists():
         make_video(str(src), world.lines, world.total)
-    for k, v in {"stage_checkpoints": "0", "gemini_gender": "0", "tr_qa": "0", "stt_retries": "3", "qc_enabled": "1", "tr_retry_backoff": "0", "tr_llm_retries": "3", "tr_cache": "0", "qa_gate": "strict", "speech_gate": "1", "mixer_v2": "1", "stt_robust": "1", "admin_review": "1", "tts_uncertain_policy": "neutral_only", "emotion_mode": "detect", **(settings or {})}.items():
+    for k, v in {"stage_checkpoints": "0", "gemini_gender": "0", "tr_qa": "0", "stt_retries": "3", "qc_enabled": "1", "tr_retry_backoff": "0", "tr_llm_retries": "3", "tr_cache": "0", "qa_gate": "strict", "speech_gate": "1", "mixer_v2": "1", "stt_robust": "1", "admin_review": "1", "tts_uncertain_policy": "neutral_only", "emotion_mode": "detect", "sub_mode": "fallback", "sub_ocr": "auto", "tr_parallel": "3", "qa_source_tol_pct": "10", "stt_norm": "0", **(settings or {})}.items():
         db.set_setting(k, v)
     out = tmp / "out.mp4"
     err = None

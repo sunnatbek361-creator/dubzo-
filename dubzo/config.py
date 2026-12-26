@@ -52,6 +52,9 @@ DEFAULTS = {
     "emotion_mode": "detect", "emotion_max_rate": "12", "emotion_max_pitch": "8",   # v6.14: off | detect | apply
     "speech_gate": "1", "speech_gate_db": "-30",   # v6.12: asl nutq FAQAT dublyaj qilingan segment oynalarida bostiriladi (musiqa/effekt oyna tashqarisida saqlanadi)
     "mixer_v2": "1",                  # v6.12: har klip o'z vaqt kodida (kumulyativ siljishsiz), overlap aralashtiriladi
+    "qa_source_tol_pct": "10",        # v6.16: ovoz/subtitr zid yoki ishonchsiz segmentlar ulushi shundan oshmasa video to'xtatilmaydi (ular dublyajsiz, hisobotda); 0 = har biri to'xtatadi
+    "tr_parallel": "3",               # v6.16: bir vaqtda parallel tarjima chunklari (1 = eski ketma-ket; Groq limitiga qarab)
+    "sub_mode": "fallback", "sub_ocr": "auto", "sub_ocr_langs": "eng", "sub_ocr_budget_s": "90",   # v6.16: subtitr zaxirasi (off|fallback|fuse); OCR faqat zaxira kerak bo'lganda
     "stt_robust": "1", "stt_norm": "0",                # v6.12: STT qayta urinish + tushib qolgan nutq oraliqlarini qayta transkripsiya
     "admin_review": "1",              # v6.13: UNCERTAIN jins/til admin tasdig'isiz ovozga o'tmaydi (job WAITING_ADMIN_REVIEW); 0 = neytral ovoz siyosati darhol
     "admin_review_timeout_h": "24",   # v6.13: admin javob bermasa (0 = cheksiz kutish): jins -> neytral ovoz, til -> quality_review
@@ -82,7 +85,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review",
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review",
             "stt_order", "stage_checkpoints", "global_daily_cap", "daily_cap_admin_exempt", "dyn_concurrency", "min_free_mb", "cloudflare_enabled", "cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model", "cloudflare_stt_chunk"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 
@@ -327,6 +330,16 @@ def clean_setting(key: str, value: str) -> str:
                 raise ValueError
         except ValueError:
             raise ValueError(f"{k}: 0 dan {30 if k.endswith('rate') else 20} gacha son") from None
+    if k == "qa_source_tol_pct" and not (v.isdigit() and 0 <= int(v) <= 100):
+        raise ValueError("qa_source_tol_pct: 0-100")
+    if k == "tr_parallel" and not (v.isdigit() and 1 <= int(v) <= 6):
+        raise ValueError("tr_parallel: 1-6")
+    if k == "sub_mode" and v.lower() not in ("off", "fallback", "fuse"):
+        raise ValueError("sub_mode: off | fallback | fuse")
+    if k == "sub_ocr" and v.lower() not in ("auto", "off"):
+        raise ValueError("sub_ocr: auto | off")
+    if k == "sub_ocr_budget_s" and not (v.isdigit() and 5 <= int(v) <= 600):
+        raise ValueError("sub_ocr_budget_s: 5-600")
     if k == "qa_gate" and v.lower() not in ("strict", "warn"):
         raise ValueError("qa_gate: strict | warn")
     if k in ("speech_gate", "mixer_v2", "stt_robust", "stt_norm", "admin_review") and v not in ("0", "1"):

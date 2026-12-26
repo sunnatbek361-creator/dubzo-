@@ -40,3 +40,8 @@ Artefaktlar: `junit_*.xml`, `g*.log`, `summary.md`, `checkpoint.json`.
 
 ## v6.15 yangilanishi (2026-12-25)
 Qayta ishga tushirish (`/tmp/test_out_615`): 9 guruh, **627 test, 0 xato, 18 o'tkazib yuborilgan** (yangi g9_ops_v615: 4 test — `/dubqa` asosi `ledger_report`, `stt_norm`, `tts_bench_real` mantig'i SOXTA provayder bilan). O'tkazib yuborilganlar oldingidek (16 namuna video, 1 Playwright, 1 aiohttp). Real TTS/STT bilan test: o'tkazilmadi.
+
+## v6.16 (yakuniy kod bilan qayta ishga tushirildi)
+10 guruh, **651 test, 0 xato, 18 skipped** (16 namunaviy video, 1 Playwright, 1 aiohttp).
+g1 186 · g2 155 · g3 33 · g4 62 · g5 135 · g6 19 · g7 13 · g8 20 · g9 4 · g10 (subtitr, yangi) 24.
+Eslatma: testlar `tests/stubs.py` (aiogram/aiohttp soxta) bilan; real STT/TTS/tarjima API'siz. "PASS" = shu soxta muhitda o'tdi, real serverda emas.

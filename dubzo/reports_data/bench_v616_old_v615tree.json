@@ -1,0 +1,61 @@
+{
+ "root": "/tmp/chk615/dubzo",
+ "runs": [
+  {
+   "file": "VID_20261225_092718_315.mp4",
+   "ok_runs": 0,
+   "total_s": [
+    13.4
+   ],
+   "median_total_s": 13.4,
+   "first": {
+    "file": "VID_20261225_092718_315.mp4",
+    "total_s": 13.4,
+    "error": "Nutq topilmadi",
+    "output": false
+   }
+  },
+  {
+   "file": "VID_20261225_092659_187.mp4",
+   "ok_runs": 0,
+   "total_s": [
+    12.95
+   ],
+   "median_total_s": 12.95,
+   "first": {
+    "file": "VID_20261225_092659_187.mp4",
+    "total_s": 12.95,
+    "error": "Nutq topilmadi",
+    "output": false
+   }
+  },
+  {
+   "file": "VID_20261225_092628_641.mp4",
+   "ok_runs": 0,
+   "total_s": [
+    12.36
+   ],
+   "median_total_s": 12.36,
+   "first": {
+    "file": "VID_20261225_092628_641.mp4",
+    "total_s": 12.36,
+    "error": "Nutq topilmadi",
+    "output": false
+   }
+  },
+  {
+   "file": "2.mp4",
+   "ok_runs": 0,
+   "total_s": [
+    13.42
+   ],
+   "median_total_s": 13.42,
+   "first": {
+    "file": "2.mp4",
+    "total_s": 13.42,
+    "error": "Nutq topilmadi",
+    "output": false
+   }
+  }
+ ]
+}

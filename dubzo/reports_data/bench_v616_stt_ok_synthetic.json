@@ -1,0 +1,2 @@
+{"root": "/tmp/chk615/dubzo", "label": "SINTETIK video + soxta STT/tarjima/TTS", "results": {"3_dialog_10s": {"runs_s": [1.35, 1.25, 1.21], "median_s": 1.25, "dubbed": 3}, "60_dialog_310s": {"runs_s": [21.44, 19.29, 19.02], "median_s": 19.29, "dubbed": 60}}}
+{"root": "/tmp/v4/dubzo", "label": "SINTETIK video + soxta STT/tarjima/TTS", "results": {"3_dialog_10s": {"runs_s": [1.29, 1.14, 1.15], "median_s": 1.15, "dubbed": 3}, "60_dialog_310s": {"runs_s": [21.01, 18.99, 19.45], "median_s": 19.45, "dubbed": 60}}}
