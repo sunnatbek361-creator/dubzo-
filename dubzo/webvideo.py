@@ -152,9 +152,10 @@ def ensure_web_ready(path: str) -> dict:
         if problems:
             # audio/video siljishi: ikkala oqim nolga tekislanadi, audio video bilan bir xil uzunlikka keltiriladi
             action = "syncfix"
+            vdur = diagnose(path)["v_dur"]            # v6.17: `-shortest` videoni (yoki audioni) kesib yuborardi — endi chiqish = video davomiyligi, audio apad bilan to'ldiriladi
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", path, "-vf", "setpts=PTS-STARTPTS",
-                   "-af", "asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0", "-c:v", "libx264", "-preset", "veryfast",
-                   "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest",
+                   "-af", "asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0,apad", "-c:v", "libx264", "-preset", "veryfast",
+                   "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-t", f"{vdur:.3f}",
                    "-movflags", "+faststart", tmp]
             logging.warning("[sync] %s: %s — tuzatilmoqda", Path(path).name, "; ".join(problems))
         elif transcode:

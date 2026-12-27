@@ -1449,70 +1449,85 @@ def mux(
     wd: Path | None = None,
     gate_windows: list | None = None,
     total_s: float = 0.0,
+    a_start: float | None = None,
 ):
-    """Dublyaj treki va vokalsiz fon ovozini vaqt kodlari (PTS) buzilmagan holda videoga yig'adi.
-    v6.12: gate_windows (faqat DUBLYAJ qilingan segmentlar) — asl nutq polosasi shu oynalarda bostiriladi (mixer.make_gated_bg); musiqa/effektlar oyna tashqarisida saqlanadi."""
-    if orig_audio is None:
+    """Dublyaj treki va vokalsiz fon ovozini videoga yig'adi. v6.17 vaqt chizig'i qoidasi (original video — yagona reference):
+    * T=0 — birinchi video kadr (PTS=v_start). Dublyaj treki, STT vaqtlari va asl audio (align_filter bilan) T-vaqtda.
+    * `-itsoffset` ISHLATILMAYDI (filtr grafida u amix/aresample'da yo'qolib, audio v_start gacha siljib qolardi) — o'rniga yakuniy
+      `adelay=v_start` bilan audio aniq video PTS'ida boshlanadi.
+    * `-shortest` va `-t` ISHLATILMAYDI: audio `apad+atrim` bilan aniq (v_start+total_s) uzunlikda; video oqimi nusxalanadi (kesilmaydi).
+    v6.12: gate_windows (faqat DUBLYAJ qilingan segmentlar) — asl nutq polosasi shu oynalarda bostiriladi (mixer.make_gated_bg)."""
+    import mixer
+    if orig_audio is None or a_start is None:
         m = probe_media(video)
-        orig_audio = m["has_a"]
-        v_start = m["v_start"]
-        has_stereo_side = m["channels"] >= 2
+        if orig_audio is None:
+            orig_audio, v_start, has_stereo_side = m["has_a"], m["v_start"], m["channels"] >= 2
+        if a_start is None:
+            a_start = m["a_start"]
+    total = total_s if total_s and total_s > 0 else probe_duration(video)
+    try:                                    # video oqimining HAQIQIY uzunligi (paket PTS): mkv/VFR da format.duration video oqimidan uzun bo'lishi mumkin
+        import finalcheck
+        _vi = finalcheck.stream_info(video).get("v")
+        if _vi and _vi["dur"] > 0.5:
+            total = _vi["dur"]
+    except Exception:  # noqa: BLE001
+        pass
+    v0 = v_start if v_start > 0.015 else 0.0
+    end_t = v0 + total
+    align = mixer.align_filter(a_start or 0.0, v_start or 0.0)
 
-    dub_in = 1
-    inputs = ["-i", video]
-    if v_start > 0.015:
-        inputs += ["-itsoffset", f"{v_start:.6f}"]
-    inputs += ["-i", track]
+    # v6.17: filtr grafiga FAQAT WAV kirishlar beriladi (ularning vaqti 0 dan boshlanadi) — videoning start_time/ts_offset ta'siri yo'q.
+    # Videoning o'zi `-copyts` bilan nusxalanadi (PTS o'zgarmaydi), audio esa aniq `adelay=v_start` bilan video PTS'iga qo'yiladi.
+    bg_stem, stem_aligned, orig_wav = None, False, None
+    if mode == "bg" and orig_audio and wd is not None:
+        bg_stem = _demucs_stem(video, wd)
+        if bg_stem is None and gate_windows:
+            try:
+                _db = float(cfg.get("speech_gate_db") or -30)
+            except ValueError:
+                _db = -30.0
+            bg_stem = mixer.make_gated_bg(video, gate_windows, str(Path(wd) / "gated_bg.wav"), Path(wd), total, db=_db, align=align)
+            stem_aligned = bg_stem is not None
+        if bg_stem is None:
+            orig_wav = str(Path(wd) / "orig_T.wav")
+            run(["ffmpeg", "-y", "-i", video, "-vn", "-af", f"{align}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo",
+                 "-t", f"{total + 0.1:.3f}", "-c:a", "pcm_s16le", orig_wav])
+    inputs = ["-copyts", "-i", video, "-i", track] + (["-i", bg_stem or orig_wav] if (bg_stem or orig_wav) else [])
 
-    bg_stem = _demucs_stem(video, wd) if (mode == "bg" and orig_audio and wd is not None) else None
-    if bg_stem is None and mode == "bg" and orig_audio and wd is not None and gate_windows:
-        try:
-            _db = float(cfg.get("speech_gate_db") or -30)
-        except ValueError:
-            _db = -30.0
-        import mixer
-        bg_stem = mixer.make_gated_bg(video, gate_windows, str(Path(wd) / "gated_bg.wav"), Path(wd), total_s or probe_duration(video), db=_db)
-    if bg_stem:
-        if v_start > 0.015:
-            inputs += ["-itsoffset", f"{v_start:.6f}"]
-        inputs += ["-i", bg_stem]
-
+    tail_pad = f"adelay={int(round(v0 * 1000))}:all=1," if v0 > 0 else ""
+    tail_pad += f"apad=whole_dur={end_t:.3f},atrim=end={end_t:.3f},asetpts=N/SR/TB"
     base = ["ffmpeg", "-y"] + inputs
     tail = ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k"]
-    if total_s and total_s > 1.0:            # v6.14: chiqish = video oxiri. `-shortest` real videoda (3.mp4) video oqimini ~0.33 s kesib yuborardi (A/V farq 0.43 s) — shuning uchun `-t` bilan chegaralanadi, `-shortest`siz
-        tail += ["-t", f"{max(v_start, 0.0) + total_s:.3f}"]
-    else:
-        tail += ["-shortest"]
-    if v_start <= 0.015:
+    if v0 <= 0:
         tail += ["-avoid_negative_ts", "make_zero"]
     if out_path.lower().endswith(".mp4"):
         tail += ["-movflags", "+faststart"]
     tail.append(out_path)
 
-    if mode == "bg" and orig_audio:
+    if mode == "bg" and orig_audio and (bg_stem or orig_wav):
         if bg_stem:
+            stem_pre = "" if stem_aligned else align
             fc = (
                 "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,asplit=2[dub][sc];"
-                f"[2:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={min(1.5, _bg_level() * 1.4):.2f}[bg_in];"
+                f"[2:a]{stem_pre}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={min(1.5, _bg_level() * 1.4):.2f}[bg_in];"
                 "[bg_in][sc]sidechaincompress=threshold=0.03:ratio=3:attack=40:release=350:makeup=1[bg];"
-                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a]"
+                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a0]"
             )
         else:
             fc = build_vocal_remove_filter(
-                dub_in=dub_in,
-                orig_in=0,
+                dub_in=1,
+                orig_in=2,
                 has_stereo_side=has_stereo_side,
                 side_ratio=side_ratio,
                 bg_level=_bg_level(),
                 method=(cfg.get("bg_method") or "keep"),
-            )
+            ).replace("[a]", "[a0]")
+        fc += f";[a0]{tail_pad}[a]"
         run(base + ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]"] + tail)
     else:
-        run(base + [
-            "-filter_complex",
-            "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95:level=0[a]",
-            "-map", "0:v:0", "-map", "[a]",
-        ] + tail)
+        fc = ("[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95:level=0[a0];"
+              f"[a0]{tail_pad}[a]")
+        run(base + ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]"] + tail)
 
 
 # ---------- Asosiy ----------
@@ -1907,21 +1922,27 @@ def dub(
     _t_mx = time.perf_counter()
     mux(
         video, track, out_path, mode,
-        orig_audio=media["has_a"], v_start=media["v_start"],
+        orig_audio=media["has_a"], v_start=media["v_start"], a_start=media["a_start"],
         has_stereo_side=has_stereo_side, side_ratio=side_ratio, wd=wd, gate_windows=_gate_win, total_s=total_s,
     )
     _T["mux"] = round(time.perf_counter() - _t_mx, 3)
     _T["total"] = round(time.perf_counter() - _t_all, 3)
     ledger.meta["timings"] = _T
-    try:                                           # mikslangan natijani tekshirish: dublyaj oynalarida nutq bor, A/V davomiylik mos
-        ver = mixer.verify_output(out_path, dubflow.dub_windows(ledger))
-        ledger.meta["verify"] = ver
-        dubflow.save_ledger(ledger, wd, video_id, qa)
-        if not ver["ok"] and (cfg.get("qa_gate") or "strict").lower() == "strict":
-            import qc
-            raise qc.QualityFailure("Miks tekshiruvi: " + "; ".join(ver["problems"]))
-        if not ver["ok"]:
-            logging.warning("miks tekshiruvi: %s", ver["problems"])
-    except ImportError:
-        pass
+    # v6.17: YAKUNIY CHIQISH VALIDATSIYASI (ffprobe/ffmpeg): fayl, oqimlar, A/V <= 0.10 s, davomiylik asl bilan, asl audio EMAS, dublyaj oynalari
+    import finalcheck
+    import qc
+    _strict = (cfg.get("qa_gate") or "strict").lower() == "strict"
+    _sum = ledger.summary()
+    _fv = finalcheck.validate(video_src, out_path, windows=dubflow.dub_windows(ledger), summary=_sum, mode=mode)
+    ledger.meta["final_check"] = {"ok": _fv.ok, "problems": _fv.problems, "soft": _fv.soft, "metrics": _fv.metrics}
+    ledger.meta["verify"] = {"ok": _fv.ok and not _fv.soft, "av_diff": _fv.metrics.get("av_end_diff"), "problems": _fv.problems + _fv.soft,
+                             "empty_windows": _fv.metrics.get("empty_windows", [])}      # eski kalit (testlar/hisobotlar) — endi paket PTS bo'yicha, chegara 0.10 s
+    dubflow.save_ledger(ledger, wd, video_id, qa)
+    if not _fv.ok or (_fv.soft and _strict):
+        finalcheck.write_outcome(wd, "failed", out_path, _sum, _fv.problems + _fv.soft, _fv.metrics)
+        raise qc.QualityFailure("Yakuniy tekshiruv: " + _fv.text())
+    _partial = bool(_sum["undubbed_dialogs"]) or bool(_fv.soft)
+    finalcheck.write_outcome(wd, "partial" if _partial else "done", out_path, _sum, _fv.soft, _fv.metrics)
+    if _partial:
+        logging.warning("natija QISMAN (partial): %s dialogdan %s tasi dublyajsiz; %s", _sum["dialog_segments"], _sum["undubbed_dialogs"], _fv.soft)
     return out_path

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import re
 import shutil
 import signal
@@ -645,6 +646,7 @@ async def worker(bot: Bot, n: int = 0):
         status_msg = None
         tkey = jobs.tracker.start(job, n)
         ok, err = False, ""
+        state, oc = "done", {}          # v6.17: done | partial (failed -> istisno)
         try:
             if not job.series_id:
                 status_msg = await bot.send_message(job.chat_id, t(job.lang, "working"))
@@ -684,6 +686,16 @@ async def worker(bot: Bot, n: int = 0):
                     voice_scope=(f"series:{job.series_id}" if job.series_id else ""), episode=int(getattr(job, "ep", 0) or 0),
                     job_id=int(getattr(job, "jid", 0) or 0),
                 )
+            if job.mode != "raw":
+                # v6.17: ASL VIDEO HECH QACHON dublyaj sifatida yuborilmaydi. Yuborish faqat job natijasi (outcome.json: done/partial),
+                # fayl yo'li/hajmi/SHA-256 mosligi va "fayl asl video emas" tekshiruvidan keyin.
+                import finalcheck
+                import qc as _qc
+                if os.path.realpath(out) == os.path.realpath(src):
+                    raise _qc.QualityFailure("final fayl yo'li asl video yo'li bilan bir xil")
+                state, why, oc = await asyncio.to_thread(finalcheck.gate_for_send, src, out, str(Path(tmp) / "w"))
+                if state == "failed":
+                    raise _qc.QualityFailure(why)
             if job.mode != "raw" and cfg.get("qc_enabled") != "0":
                 import qc                    # sifat nazorati: sifatsiz natija katalogga qo'yilmaydi (faststart store_episode'da ta'minlanadi)
                 rep = await asyncio.to_thread(qc.check, src, out, require_faststart=False)
@@ -691,7 +703,24 @@ async def worker(bot: Bot, n: int = 0):
                 if not rep.ok:
                     raise qc.QualityFailure(rep.text())
                 logging.info("QC OK: %s", rep.metrics)
-            if job.series_id:
+            if state == "partial":
+                # QISMAN natija to'liq tayyor deb ko'rsatilmaydi: katalogga/Mini App'ga qo'yilmaydi; foydalanuvchiga aniq xabar; video faqat admin'ga
+                info = {"dubbed": oc.get("dubbed", 0), "dialogs": oc.get("dialogs", 0)}
+                if cfg.is_admin(job.user_id):
+                    chat_file = await asyncio.to_thread(pipeline.shrink, out)
+                    await bot.send_video(job.chat_id, FSInputFile(chat_file), protect_content=True, caption=t(job.lang, "partial_caption", **info))
+                    rep = tts_bridge.read_report(Path(tmp) / "w")
+                    if rep:
+                        await bot.send_message(job.chat_id, rep)
+                else:
+                    await bot.send_message(job.chat_id, t(job.lang, "partial_notice", **info))
+                if status_msg:
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
+                err = "PARTIAL: " + f"{info['dubbed']}/{info['dialogs']} dialog dublyaj qilindi"
+            elif job.series_id:
                 await library.store_episode(bot, out, job)
                 rep = tts_bridge.read_report(Path(tmp) / "w") if job.mode != "raw" else ""
                 await bot.send_message(job.chat_id, f"✅ №{job.series_id} · {job.ep}-qism · {job.target} saqlandi"
@@ -738,7 +767,7 @@ async def worker(bot: Bot, n: int = 0):
                     logging.exception("admin tekshiruvi xabari yuborilmadi")
                 continue
             logging.exception("job failed")
-            msg = t(job.lang, "fail")
+            msg = t(job.lang, "fail_quality" if type(e).__name__ in ("QualityFailure", "WaitingAdminReview") else "fail")
             if cfg.is_admin(job.user_id):
                 detail = f"{type(e).__name__}: {e}".strip(": ")
                 msg += f"\n\nℹ️ {detail[:300]}"
@@ -749,7 +778,7 @@ async def worker(bot: Bot, n: int = 0):
         finally:
             stages = jobs.tracker.finish(tkey, ok, err)
             try:    # DBdagi job holati: done / qayta urinish / failed + bosqich vaqtlari (/perf)
-                await queue.finish(job, ok, err, stages)
+                await queue.finish(job, ok, err, stages, outcome=state if ok else "done")
             except Exception:
                 logging.exception("job holatini saqlab bo'lmadi")
             shutil.rmtree(tmp, ignore_errors=True)

@@ -299,8 +299,11 @@ def final_qa(ledger: Ledger, gate: str = "strict", allow_undubbed_pct: float = 0
         if s.final not in ("dubbed", "admin_skipped"):
             problems.append((s.idx, s.char or s.speaker, s.final, s.tr_reason if s.final == "untranslated" else s.tts_reason))
     pct = 100.0 * c["undubbed_dialogs"] / max(c["dialog_segments"], 1)
+    no_dub = bool(c["dialog_segments"]) and not (c.get("final_status") or {}).get("dubbed", 0)
+    if no_dub:                                                    # v6.17: birorta ham dialog dublyaj qilinmagan — chiqish asl video bilan deyarli bir xil bo'lardi
+        reasons.append("birorta dialog dublyaj qilinmadi (natija asl videodan farq qilmaydi)")
     ready = not reasons
-    hard = c["unaccounted"] or c["waiting_admin"] or c["uncertain_language"]       # 'warn' rejimi ham bularni o'tkazmaydi
+    hard = c["unaccounted"] or c["waiting_admin"] or c["uncertain_language"] or no_dub       # 'warn' rejimi ham bularni o'tkazmaydi
     if not ready and not hard:
         if gate == "warn":
             ready = True                                     # qisman natija ruxsat (admin tanlovi) — hisobotda ko'rsatiladi

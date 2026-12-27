@@ -45,3 +45,6 @@ Qayta ishga tushirish (`/tmp/test_out_615`): 9 guruh, **627 test, 0 xato, 18 o't
 10 guruh, **651 test, 0 xato, 18 skipped** (16 namunaviy video, 1 Playwright, 1 aiohttp).
 g1 186 · g2 155 · g3 33 · g4 62 · g5 135 · g6 19 · g7 13 · g8 20 · g9 4 · g10 (subtitr, yangi) 24.
 Eslatma: testlar `tests/stubs.py` (aiogram/aiohttp soxta) bilan; real STT/TTS/tarjima API'siz. "PASS" = shu soxta muhitda o'tdi, real serverda emas.
+
+## v6.17 (A/V mux + original-video guard)
+Yangi guruh g11_pipeline_v617 (`tests/test_v617_pipeline.py`, 32 test: dublyaj muvaffaqiyati, STT/TTS/mux xatosi, final fayl yo'q, asl video nusxasi/qayta o'ralgani, yuborish darvozasi, klik-sinxron, FPS/VFR, davomiylik mos kelmasligi). SINTETIK: haqiqiy ffmpeg/ffprobe, soxta STT/tarjima/TTS. Jami: 11 guruh, 683 test, 0 xato, 18 skipped (16 namunaviy video, 1 Playwright, 1 aiohttp).

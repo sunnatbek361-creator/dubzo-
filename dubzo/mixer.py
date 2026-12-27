@@ -154,9 +154,21 @@ def gate_mask(windows: list[tuple[float, float]], total_s: float, gain: float, s
     return m
 
 
+def align_filter(a_start: float, v_start: float) -> str:
+    """Asl audioni VIDEO BOSHIGA (T=0 = birinchi kadr PTS) tekislovchi filtr prefiksi. STT vaqtlari ham shu T-vaqtda
+    (cloud_dub.extract_audio bilan bir xil qoida, |delta|<=0.015 s e'tiborsiz)."""
+    delta = a_start - v_start
+    if delta > 0.015:
+        return f"adelay={int(round(delta * 1000))}:all=1,"
+    if delta < -0.015:
+        return f"atrim=start={-delta:.4f},asetpts=PTS-STARTPTS,"
+    return ""
+
+
 def make_gated_bg(video: str, windows: list[tuple[float, float]], out: str, wd: Path, total_s: float, db: float = -30.0, side: float = 0.35,
-                  runner=None) -> str | None:
-    """Asl audio -> 'nutq darvozasi' qo'llangan 48k stereo WAV (musiqa/effekt oyna tashqarisida o'zgarmaydi). Xato -> None (eski usulga qaytiladi)."""
+                  runner=None, align: str = "") -> str | None:
+    """Asl audio -> 'nutq darvozasi' qo'llangan 48k stereo WAV (musiqa/effekt oyna tashqarisida o'zgarmaydi). Xato -> None (eski usulga qaytiladi).
+    v6.17: `align` (align_filter) — asl audio T-vaqtga (video boshiga) tekislanadi, shunda maska (T-vaqt) va audio bir vaqt chizig'ida bo'ladi."""
     run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True))
     wd = Path(wd)
     try:
@@ -168,7 +180,7 @@ def make_gated_bg(video: str, windows: list[tuple[float, float]], out: str, wd: 
         write_wav(m1, gate_mask(wins, total_s, g_mid), 16000, channels=2)
         write_wav(m2, gate_mask(wins, total_s, max(side, g_mid)), 16000, channels=2)
         fmt = "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo"
-        fc = (f"[0:a]{fmt},acrossover=split=100 4200[lo][mid][hi];"
+        fc = (f"[0:a]{align}{fmt},acrossover=split=100 4200[lo][mid][hi];"
               f"[1:a]{fmt}[mm];[2:a]{fmt},asplit=2[sa][sb];"
               "[mid][mm]amultiply[midg];[lo][sa]amultiply[log];[hi][sb]amultiply[hig];"
               "[log][midg][hig]amix=inputs=3:duration=first:normalize=0[a]")
@@ -196,29 +208,35 @@ def band_rms_db(x: np.ndarray, a: float, b: float, sr: int = 16000, lo: float = 
     return round(10 * math.log10(max(p, 1e-12)), 1)
 
 
-def verify_output(final_video: str, windows: list[tuple[float, float]], runner=None, min_db: float = -50.0, sync_tol: float = 0.30) -> dict:
-    """Mikslangan videoni tekshiradi: audio bor, davomiyligi video bilan mos (A/V sinxron), har dublyaj oynasida nutq energiyasi bor."""
+def verify_output(final_video: str, windows: list[tuple[float, float]], runner=None, min_db: float = -50.0, sync_tol: float = 0.10,
+                  src_duration: float | None = None) -> dict:
+    """Mikslangan videoni tekshiradi: audio bor, A/V tugash farqi (PAKET PTS bo'yicha, oqim 'duration' emas) <= sync_tol (v6.17: 0.30 -> 0.10),
+    video/audio davomiyligi asl video (`src_duration`) bilan mos, har dublyaj oynasida nutq energiyasi bor."""
     out = {"ok": True, "problems": [], "empty_windows": [], "av_diff": None}
-    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True, text=True))
     try:
-        def dur(sel):
-            r = run(["ffprobe", "-v", "error", "-select_streams", sel, "-show_entries", "stream=duration", "-of", "csv=p=0", final_video])
-            v = (r.stdout or "").strip().splitlines()
-            return float(v[0]) if v and v[0] not in ("N/A", "") else None
-        dv, da = dur("v:0"), dur("a:0")
-        if da is None:
+        import finalcheck
+        info = finalcheck.stream_info(final_video)
+        v, a = info.get("v"), info.get("a")
+        if not v:
+            out["problems"].append("video oqimi yo'q")
+        if not a:
             out["problems"].append("audio treki yo'q")
-        elif dv is not None:
-            out["av_diff"] = round(abs(dv - da), 3)
+        if v and a:
+            out["av_diff"] = round(abs(a["end"] - v["end"]), 3)
+            out["v_dur"], out["a_dur"] = round(v["dur"], 3), round(a["dur"], 3)
             if out["av_diff"] > sync_tol:
-                out["problems"].append(f"A/V davomiylik farqi {out['av_diff']} s")
+                out["problems"].append(f"A/V davomiylik farqi {out['av_diff']} s > {sync_tol} s")
+            if src_duration:
+                for nm, d in (("video", v["dur"]), ("audio", a["dur"])):
+                    if abs(d - src_duration) > sync_tol:
+                        out["problems"].append(f"{nm} davomiyligi asl videodan {abs(d - src_duration):.3f} s farq qiladi")
     except Exception as e:  # noqa: BLE001
         out["problems"].append("ffprobe:" + type(e).__name__)
     try:
-        x = decode_mono(final_video)
-        for a, b in windows:
-            if band_rms_db(x, a, b) < min_db:
-                out["empty_windows"].append((round(a, 2), round(b, 2)))
+        x = decode_mono(final_video, runner=runner)
+        for a_, b_ in windows:
+            if band_rms_db(x, a_, b_) < min_db:
+                out["empty_windows"].append((round(a_, 2), round(b_, 2)))
     except Exception as e:  # noqa: BLE001
         out["problems"].append("decode:" + type(e).__name__)
     if out["empty_windows"]:

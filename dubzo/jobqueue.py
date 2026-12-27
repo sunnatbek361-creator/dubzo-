@@ -135,7 +135,7 @@ class JobQueue:
             db._x("UPDATE dub_jobs SET stage=? WHERE id=?", (stage[:30], jid), "rowcount")
 
     # ---- yakun ----
-    async def finish(self, job, ok: bool, err: str = "", stages: dict | None = None):
+    async def finish(self, job, ok: bool, err: str = "", stages: dict | None = None, outcome: str = "done"):
         _init()
         jid = getattr(job, "jid", 0)
         if not jid:
@@ -146,7 +146,9 @@ class JobQueue:
         now = int(time.time())
         st = json.dumps(stages or {})
         if ok:
-            db._x("UPDATE dub_jobs SET status='done', error='', stages=?, stage='done', finished=? WHERE id=?", (st, now, jid), "rowcount")
+            # v6.17: QISMAN natija 'done' emas — alohida 'partial' holati (to'liq tayyor deb ko'rsatilmaydi)
+            db._x("UPDATE dub_jobs SET status=?, error=?, stages=?, stage='done', finished=? WHERE id=?",
+                  ("partial" if outcome == "partial" else "done", (err or "")[:300] if outcome == "partial" else "", st, now, jid), "rowcount")
             self._jobs.pop(jid, None)
             self._drop_source(job)
             return

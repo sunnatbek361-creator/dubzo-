@@ -93,6 +93,7 @@ def build_vocal_remove_filter(
     side_ratio: float = 0.25,
     bg_level: float = 0.6,
     method: str = "keep",
+    orig_pre: str = "",
 ) -> str:
     """Asl ovozni PASAYTIRIB (musiqa/effektlar eshitilib turadigan) dublyaj bilan aralashtiruvchi FFmpeg filtri.
 
@@ -110,7 +111,7 @@ def build_vocal_remove_filter(
     if method == "vocalcut" and has_stereo_side:
         side_gain = min(max(0.32 / max(side_ratio, 0.06), 0.75), 2.2) * min(1.0, bg_level / 0.6 * 1.0)
         bg_prep = (
-            f"[{orig_in}:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,"
+            f"[{orig_in}:a]{orig_pre}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,"
             "acrossover=split=140 5500[low][mid][high];"
             "[low]stereotools=mlev=0.35:slev=1.2[lo];"
             "[mid]stereotools=mlev=0.05:slev=1.6,pan=stereo|c0=c0|c1=-1*c1,adelay=0|10[mi];"
@@ -119,7 +120,7 @@ def build_vocal_remove_filter(
         )
     else:
         bg_prep = (
-            f"[{orig_in}:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,"
+            f"[{orig_in}:a]{orig_pre}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,"
             "equalizer=f=1200:t=q:w=0.7:g=-5,equalizer=f=2800:t=q:w=0.9:g=-4,"
             f"volume={bg_level:.2f}[bg_in];"
         )
@@ -343,7 +344,13 @@ def dub(video: str, out_path: str, target: str, mode: str, workdir: str, on_stag
         import cloud_dub
 
         return cloud_dub.dub(video, out_path, target, mode, workdir, on_stage=on_stage, voice_scope=voice_scope, episode=episode, job_id=job_id)
-    return _dub_local(video, out_path, target, mode, workdir, on_stage=on_stage)
+    res = _dub_local(video, out_path, target, mode, workdir, on_stage=on_stage)
+    import finalcheck, qc          # v6.17: lokal backend ham yakuniy validatsiyadan o'tadi (ledger yo'q — faqat fayl/oqim/A-V/asl emasligi)
+    fv = finalcheck.validate(video, out_path, mode=mode)
+    finalcheck.write_outcome(workdir, "done" if fv.ok else "failed", out_path, None, fv.problems, fv.metrics)
+    if not fv.ok:
+        raise qc.QualityFailure("Yakuniy tekshiruv: " + fv.text())
+    return res
 
 
 def _dub_local(video: str, out_path: str, target: str, mode: str, workdir: str, on_stage=None) -> str:
@@ -395,7 +402,7 @@ def _dub_local(video: str, out_path: str, target: str, mode: str, workdir: str, 
     mixed = str(wd / "mix.wav")
     mix.export(mixed, format="wav")
     run(["ffmpeg", "-y", "-i", video, "-i", mixed, "-map", "0:v:0", "-map", "1:a:0",
-         "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", out_path])
+         "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-t", f"{probe_duration(video):.3f}", "-movflags", "+faststart", out_path])   # v6.17: -shortest videoni kesib yuborishi mumkin
     return out_path
 
 
