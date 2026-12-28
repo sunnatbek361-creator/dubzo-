@@ -15,3 +15,4 @@ cryptography>=42
 # v6.16: videoga yozilgan subtitrni OCR qilish (ixtiyoriy; yo'q bo'lsa OCR o'chadi, boshqa yo'llar ishlaydi). Tizimda tesseract-ocr kerak (railpack.json)
 opencv-python-headless>=4.8
 pytesseract>=0.3.10
+yt-dlp>=2025.1.1       # v6.19: YouTube (faqat huquq darvozasidan o'tgan videolar: Creative Commons yoki admin tasdig'i) — ytdl.py

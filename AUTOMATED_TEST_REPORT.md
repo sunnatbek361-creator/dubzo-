@@ -55,3 +55,10 @@ Yangi guruh g11_pipeline_v617 (`tests/test_v617_pipeline.py`, 32 test: dublyaj m
 - `youtube.py`: havola tanish, id tekshiruvi, oEmbed metadata, aniq sabab; videoni yuklab OLMAYDI.
 - Joylash: arxiv fayllari ildizda. Repo ildizida eski v6.11 qolsa Railway uni ishga tushiradi; startda logda `DUBZO v6.18 ishga tushdi` chiqishi kerak.
 - Qo'shildi: `linkdub.py` + `/dublink <to'g'ridan-to'g'ri .mp4 havola>` (va dublyaj ruxsati bor oddiy foydalanuvchi uchun havola yuborish). YouTube/TikTok/Instagram havolalari yuklanmaydi. Yuklash/ffprobe/navbat testlarda SOXTA.
+
+## v6.19 (tezlik + yt-dlp)
+- 716 test (13 guruh), 18 skip. To'liq yurgizishda 2 test (brief xulosa standarti o'zgargani uchun eski kutish) yiqildi -> testlar yangi standartga moslandi, tegishli fayllar qayta o'tdi (62 + 228 test); butun to'plam bu tuzatishdan keyin QAYTA yurgizilmagan.
+- Sabab (real Railway loglari, 2026-12-28): tarjima ~868 s, jins tekshiruvi ~250 s: Gemini modellar ro'yxati Pro (thinking) modellardan boshlanardi, har chaqiruvda 90 s timeout x 3 urinish x 5 model, urinishlar loglanmasdi.
+- O'zgarish: Flash-first, vaqt byudjeti (`gemini_deadline_s` 150, `gemini_timeout_s` 60), oxirgi ishlagan model birinchi / yaroqsiz model 10 daqiqa o'tkaziladi, 1 bo'lakli videoda brief o'tkaziladi (serialda qoladi), jins tekshiruvi tarjima bilan parallel (`gender_parallel`), STT bo'laklari parallel (`stt_workers` 4), `perf.py` (log `PERF ...` va `<workdir>/perf.json`).
+- Benchmark (SIMULATED API kechikishi: STT 5 s, tarjima 8 s, jins 6 s; real fayllar, haqiqiy ffmpeg): scripts/bench_v619.py. Retry-storm modeli: 15 chaqiruv/15 s -> 5 chaqiruv/5 s (byudjet 5 s).
+- yt-dlp: `ytdl.py` + `/ytdub <havola> [own] [only]`; huquq darvozasi (Creative Commons yoki admin `own`); real YouTube/yt-dlp bilan TEKSHIRILMAGAN.

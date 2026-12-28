@@ -123,7 +123,7 @@ class BriefTests(unittest.TestCase):
         t = GeminiClient(Secret("translator_key_111"), ["g"], FakeTransport(handler), sleep=nosleep)
         texts = texts or self.TEXTS
         return asyncio.run(translate_all(texts, "uz", [2.0] * len(texts), None, None, system_prompt="SYS",
-                                         char_budget=lambda s: 40, translator=t)), t
+                                         char_budget=lambda s: 40, translator=t, brief_min_lines=6)), t   # v6.19: brief_min_lines=6 — eski xulosa xatti-harakati sinaladi
 
     @staticmethod
     def user_json(js):

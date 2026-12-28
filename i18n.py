@@ -47,7 +47,7 @@ T = {
         "yt_title": "📺 {title}\n👤 {channel}",
         "yt_unavailable": "⚠️ {why}.",
         "yt_bad_id": "⚠️ Bu YouTube havolasi to'liq emas yoki noto'g'ri (video identifikatori topilmadi). To'liq havolani tekshirib qayta yuboring.",
-        "yt_policy": "Men YouTube videolarini yuklab OLMAYMAN: bu YouTube foydalanish shartlari va mualliflik huquqiga zid.\nDublyaj uchun video FAYLNI o'zingiz yuboring (faqat o'zingizga tegishli yoki ruxsat berilgan video) yoki ruxsat etilgan manbadan to'g'ridan-to'g'ri .mp4 havolani yuboring (/dublink <havola>).",
+        "yt_policy": "Men YouTube videolarini yuklab OLMAYMAN: bu YouTube foydalanish shartlari va mualliflik huquqiga zid.\nDublyaj uchun video FAYLNI o'zingiz yuboring (faqat o'zingizga tegishli yoki ruxsat berilgan video) yoki ruxsat etilgan manbadan to'g'ridan-to'g'ri .mp4 havolani yuboring (/dublink <havola>).\nO'zingizga tegishli yoki Creative Commons video bo'lsa: /ytdub <havola> (admin: oxiriga own).",
         "link_other": "Havola orqali yuklash qo'llab-quvvatlanmaydi. Video faylni to'g'ridan-to'g'ri yuboring.",
         "ask_req": "Qaysi kinoni ko'rmoqchisiz? Nomini yozing:",
         "req_saved": "✅ So'rovingiz qabul qilindi (№{id}). Kino qo'shilganda xabar beraman.",

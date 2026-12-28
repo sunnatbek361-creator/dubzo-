@@ -42,7 +42,7 @@ short = ["a", "b", "c"]
 asyncio.run(geminitr.translate_all(short, "uz", None, None, None, system_prompt="s", char_budget=lambda s: 80, translator=Fake([]), glossary=glossary.Store("series:7")))
 assert {x["src"] for x in seen[-1]["glossary"]} >= {"Zhang Wei", "Lin"}
 # lug'atsiz (glossary=None) eski xatti-harakat
-asyncio.run(geminitr.translate_all(texts, "uz", None, None, None, system_prompt="s", char_budget=lambda s: 80, translator=Fake([{"src":"X","uz":"Y"}])))
+asyncio.run(geminitr.translate_all(texts, "uz", None, None, None, system_prompt="s", char_budget=lambda s: 80, translator=Fake([{"src":"X","uz":"Y"}]), brief_min_lines=6))   # v6.19: standart endi 1 bo'lakli videoda xulosani o'tkazadi
 assert seen[-1]["glossary"] == [{"src": "X", "uz": "Y"}]
 # merge: yaroqsiz yozuvlar tashlanadi
 assert glossary.merge([], [{"src": "", "uz": "a"}, "x", {"src": "A", "uz": ""}, {"src": "B", "uz": "b"}]) == [{"src": "B", "uz": "b"}]

@@ -18,13 +18,14 @@ import random
 import re
 from typing import Callable
 
+import perf
 from tts.errors import AuthError, InvalidRequestError, QuotaExceededError, RateLimitError, TransientError, TTSError
 from tts.http import AiohttpTransport
 from tts.redact import Secret, scrub
 
 log = logging.getLogger("geminitr")
 BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODELS = ("gemini-pro-latest", "gemini-2.5-pro", "gemini-flash-latest", "gemini-3.5-flash", "gemini-2.5-flash")
+DEFAULT_MODELS = ("gemini-flash-latest", "gemini-2.5-flash", "gemini-3.5-flash", "gemini-pro-latest", "gemini-2.5-pro")   # v6.19: tez Flash birinchi (Pro "thinking" modellar 60-150 s/chaqiruv)
 SAFETY = [{"category": c, "threshold": "BLOCK_ONLY_HIGH"} for c in (
     "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT",
     "HARM_CATEGORY_DANGEROUS_CONTENT")]
@@ -68,6 +69,25 @@ def parse_json(text: str):
 
 
 _MODEL_CACHE: dict[str, list[str]] = {}
+_GOOD: dict[str, str] = {}                    # v6.19: kalit -> oxirgi muvaffaqiyatli model (keyingi chaqiruvlar shundan boshlaydi)
+_BAD: dict[tuple, float] = {}                 # (kalit, model) -> qachongacha o'tkazib yuboriladi (404/kunlik kvota)
+BAD_TTL = 600.0
+
+
+def reset_state():
+    """Testlar uchun: model xotirasini tozalash."""
+    _GOOD.clear()
+    _BAD.clear()
+
+
+class Budget:
+    """Umumiy vaqt byudjeti (soniya): shu muddatdan keyin yangi urinish/kutish BOSHLANMAYDI -> keyingi tarjimon (Groq/Cloudflare) zaxirasi."""
+    def __init__(self, seconds: float):
+        self.until = time.monotonic() + seconds if seconds and seconds > 0 else None
+
+    def remaining(self) -> float:
+        return float("inf") if self.until is None else self.until - time.monotonic()
+
 
 
 def _kid(key) -> str:
@@ -118,10 +138,11 @@ async def diagnose(key: Secret, transport=None) -> str:
 
 class GeminiClient:
     def __init__(self, key: Secret, models: list[str], transport, sleep=asyncio.sleep, retries: int = 2,
-                 timeout: float = 90.0, gate=None, use_cache: bool = True):
+                 timeout: float = 90.0, gate=None, use_cache: bool = True, budget: "Budget | None" = None, kind: str = "gemini"):
         self.key, self.models, self.transport = key, models or list(DEFAULT_MODELS), transport
         self.gate = gate           # parallel ishlar orasida UMUMIY cheklov (thread-xavfsiz)
         self._sleep, self.retries, self.timeout = sleep, retries, timeout
+        self.budget, self.kind = budget, kind
         self.used_model = ""
         self._discovered = False   # model ro'yxati bir marta avtomatik topiladi
         # Avval topilgan ishlaydigan modellar xotirada: har yangi ish 404 modellarda vaqt yo'qotmaydi
@@ -165,8 +186,21 @@ class GeminiClient:
                                      "maxOutputTokens": 16384},
                 "safetySettings": SAFETY}
         last: Exception | None = None
-        for model in self.models:
+        kid = _kid(self.key)
+        now = time.monotonic()
+        order = list(self.models)
+        good = _GOOD.get(kid)
+        if good in order:
+            order.remove(good)
+            order.insert(0, good)
+        live = [m for m in order if _BAD.get((kid, m), 0) <= now]
+        for model in (live or order):
             for n in range(self.retries + 1):
+                rem = self.budget.remaining() if self.budget else float("inf")
+                if rem <= 0:
+                    perf.api(self.kind, model, 0.0, "budget_exhausted", n + 1)
+                    raise TransientError("Gemini: vaqt byudjeti tugadi (keyingi tarjimonga o'tiladi)")
+                t0 = time.monotonic()
                 try:
                     if self.gate:
                         await self.gate.acquire()
@@ -174,7 +208,7 @@ class GeminiClient:
                         r = await self.transport.request(
                             "POST", f"{BASE}/{model}:generateContent",
                             headers={"x-goog-api-key": self.key.reveal(), "Content-Type": "application/json"},
-                            json=body, timeout=self.timeout)
+                            json=body, timeout=min(self.timeout, max(rem, 5.0)))
                     finally:
                         if self.gate:
                             self.gate.release()
@@ -182,26 +216,41 @@ class GeminiClient:
                         raise self._classify(r)
                     out = parse_json(extract_text(r.json()))
                     self.used_model = model
+                    _GOOD[kid] = model
+                    perf.api(self.kind, model, time.monotonic() - t0, "200", n + 1)
                     return out
                 except ModelMissing as e:
                     last = e
+                    _BAD[(kid, model)] = time.monotonic() + BAD_TTL
+                    perf.api(self.kind, model, time.monotonic() - t0, "model_missing", n + 1)
                     break                                   # keyingi model
                 except (RateLimitError, TransientError) as e:
                     last = e
+                    took = time.monotonic() - t0
                     if isinstance(e, RateLimitError) and self.gate:
                         self.gate.penalize(e.retry_after or 8.0)      # barcha parallel ishlar sekinlashadi
+                    wait = 0.0
                     if n < self.retries:
                         wait = e.retry_after if isinstance(e, RateLimitError) and e.retry_after else min(8.0, 0.8 * 2 ** n)
-                        await self._sleep(min(wait, 30.0) * (0.9 + random.random() * 0.2))
+                        wait = min(wait, 30.0) * (0.9 + random.random() * 0.2)
+                        if wait >= (self.budget.remaining() if self.budget else float("inf")):
+                            perf.api(self.kind, model, took, type(e).__name__, n + 1, 0.0)
+                            break                           # kutishga byudjet yetmaydi: keyingi model/zaxira
+                    perf.api(self.kind, model, took, type(e).__name__, n + 1, wait)
+                    if n < self.retries:
+                        await self._sleep(wait)
                         continue
                     break                                   # shu modelda tugadi: keyingi model
                 except ValueError as e:                    # JSON buzuq: bir marta qayta urinadi
                     last = TransientError(f"Gemini JSON: {e}")
+                    perf.api(self.kind, model, time.monotonic() - t0, "bad_json", n + 1)
                     if n < self.retries:
                         continue
                     break
                 except QuotaExceededError as e:
                     last = e                                # kvota HAR BIR MODEL uchun alohida: keyingi model (masalan Pro -> Flash)
+                    _BAD[(kid, model)] = time.monotonic() + BAD_TTL
+                    perf.api(self.kind, model, time.monotonic() - t0, "quota", n + 1)
                     break
                 except (AuthError, Blocked, InvalidRequestError):
                     raise
@@ -285,9 +334,9 @@ BRIEF_SYSTEM = (
 )
 
 
-async def make_brief(translator: "GeminiClient", texts: list[str], limit_chars: int = 14000) -> dict | None:
+async def make_brief(translator: "GeminiClient", texts: list[str], limit_chars: int = 14000, brief_min_lines: int = CHUNK + 1) -> dict | None:
     """Butun epizod bo'yicha qisqa 'hikoya xulosasi': personajlar, sen/siz, atamalar. Xato bo'lsa None (tarjima to'xtamaydi)."""
-    if len(texts) < 6:
+    if len(texts) < 6 or len(texts) <= brief_min_lines - 1:      # v6.19: bitta bo'lakka sig'adigan video — xulosa uchun alohida (sekin) chaqiruv KERAK EMAS
         return None
     joined, n = [], 0
     for i, t in enumerate(texts):
@@ -311,14 +360,16 @@ def _ckey(kind: str, *parts) -> str:
 
 async def translate_all(texts: list[str], target: str, slots, hints, budgets, *, system_prompt: str,
                         char_budget: Callable[[float], int], translator: GeminiClient,
-                        reviewer: GeminiClient | None = None, parallel: int = 1, cache=None, glossary=None) -> tuple[Result, dict]:
+                        reviewer: GeminiClient | None = None, parallel: int = 1, cache=None, glossary=None, budget: "Budget | None" = None,
+                        brief_min_lines: int = CHUNK + 1) -> tuple[Result, dict]:
     """Barcha satrlar: tarjimon -> (ixtiyoriy) muharrir. Qaytaradi: (natija, {'model','edits','reviewed'})."""
     info = {"model": "", "edits": 0, "reviewed": False, "brief": False, "chunks": 0, "parallel": 1, "sec": 0.0, "cache_hits": 0, "api_chunks": 0}
     t0 = time.monotonic()
     bkey = _ckey("brief", target, texts)
     brief = cache.get(bkey) if cache else None             # xulosa keshdan: qayta urinishda bo'laklar kaliti o'zgarmaydi
     if not brief:
-        brief = await make_brief(translator, texts)
+        # serial (glossary) bo'lsa xulosa kerak: doimiy lug'at undan olinadi; aks holda bitta bo'lakli videoda o'tkaziladi (v6.19)
+        brief = await make_brief(translator, texts, brief_min_lines=6 if glossary is not None else brief_min_lines)
         if brief and cache:
             cache.put(bkey, brief)
     if glossary is not None:                                # serial bo'yicha doimiy lug'at: ism imlosi qismlar orasida bir xil
@@ -379,11 +430,15 @@ async def translate_all(texts: list[str], target: str, slots, hints, budgets, *,
                     if attempt:
                         raise
             info["model"] = translator.used_model
-            if reviewer is not None:
+            rv = reviewer
+            if rv is not None and budget is not None and budget.remaining() < 25.0:
+                rv = None                                 # v6.19: vaqt byudjeti yetmaydi — muharrirsiz qoralama (tarjima to'xtamaydi)
+                info["review_skipped"] = True
+            if rv is not None:
                 rev_lines = [{"i": l["i"], "src": l["text"], "t": d[0], "spk": d[2] or "", "max_chars": l["max_chars"]}
                              for l, d in zip(lines, draft)]
                 try:
-                    rp = await reviewer.generate_json(REVIEW_SYSTEM, json.dumps({"lines": rev_lines, **({"brief": brief} if brief else {})}, ensure_ascii=False), 0.2)
+                    rp = await rv.generate_json(REVIEW_SYSTEM, json.dumps({"lines": rev_lines, **({"brief": brief} if brief else {})}, ensure_ascii=False), 0.2)
                     draft, n = apply_edits(rp, lines, draft)
                     info["edits"] += n
                     info["reviewed"] = True
@@ -398,6 +453,14 @@ async def translate_all(texts: list[str], target: str, slots, hints, budgets, *,
     out: Result = [row for d in drafts for row in d]
     info["sec"] = round(time.monotonic() - t0, 2)
     return out, info
+
+
+def _f(v, default: float) -> float:
+    try:
+        x = float(v)
+        return x if x > 0 else default
+    except (TypeError, ValueError):
+        return default
 
 
 _GATES: dict[str, "Gate"] = {}
@@ -431,15 +494,19 @@ def run(texts, target, slots, hints, budgets, *, env_get: Callable[[str], str], 
     except ValueError:
         par = 3
     review = (env_get("gemini_review") or "1").lower() not in ("0", "off", "false", "no")
+    budget = Budget(_f(env_get("gemini_deadline_s"), 150.0))       # v6.19: butun tarjima uchun umumiy vaqt (soniya); undan keyin zaxira tarjimon
+    req_timeout = _f(env_get("gemini_timeout_s"), 60.0)
+    brief_min = int(_f(env_get("gemini_brief_min_lines"), CHUNK + 1))
 
     async def go():
         tr = transport or AiohttpTransport()
         try:
-            t = GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get))
-            r = (GeminiClient(k2, models, tr, gate=_gate_for(k2, env_get))
+            t = GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=req_timeout, budget=budget, kind="translate")
+            r = (GeminiClient(k2, models, tr, gate=_gate_for(k2, env_get), timeout=req_timeout, budget=budget, kind="review")
                  if (k2 and review and k2.reveal() != k1.reveal()) else None)
             return await translate_all(texts, target, slots, hints, budgets, system_prompt=system_prompt,
-                                       char_budget=char_budget, translator=t, reviewer=r, parallel=par, cache=cache, glossary=glossary)
+                                       char_budget=char_budget, translator=t, reviewer=r, parallel=par, cache=cache, glossary=glossary,
+                                       budget=budget, brief_min_lines=brief_min)
         finally:
             await tr.aclose()
     return asyncio.run(go())
@@ -551,7 +618,8 @@ def segment_gender_run(clips: dict[str, bytes], *, env_get: Callable[[str], str]
     async def go():
         tr = transport or AiohttpTransport()
         try:
-            return await classify_clips(GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=120.0), clips)
+            return await classify_clips(GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=_f(env_get("gemini_voice_timeout_s"), 45.0),
+                                                     budget=Budget(_f(env_get("gemini_voice_deadline_s"), 60.0)), kind="gender"), clips)
         finally:
             await tr.aclose()
     return asyncio.run(go())

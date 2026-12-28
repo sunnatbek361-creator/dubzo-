@@ -530,6 +530,54 @@ async def _dub_from_link(m: Message, url: str, mode: str = "bg"):
     await wait.edit_text(t(lang, "queued", pos=queue.qsize()))
 
 
+@dp.message(Command("ytdub"), StateFilter(None))
+async def cmd_ytdub(m: Message):
+    """v6.19: /ytdub <youtube havola> [own] [only]. Huquq darvozasi: Creative Commons yoki admin 'own' tasdig'i (ytdl.py)."""
+    import ytdl
+    lang = L(m.from_user.id)
+    parts = (m.text or "").split()
+    url = next((p for p in parts[1:] if URL_RE.match(p)), "")
+    low = [p.lower() for p in parts[1:]]
+    if not url:
+        return await m.answer("Foydalanish: /ytdub <YouTube havola> [own] [only]\nown — video SIZGA tegishli ekanini tasdiqlaysiz (faqat admin). Aks holda faqat Creative Commons litsenziyali videolar.")
+    if not cfg.dub_allowed(m.from_user.id):
+        return await m.answer(t(lang, "dub_closed"))
+    if (cfg.get("yt_enabled") or "1") == "0":
+        return await m.answer("YouTube orqali yuklash admin tomonidan o'chirilgan. Video faylni yuboring.")
+    if not pipeline.is_ready() and not cfg.is_admin(m.from_user.id):
+        return await m.answer(t(lang, "fail"))
+    import capacity
+    try:
+        capacity.check_accept(m.from_user.id)
+    except capacity.DailyCapReached as e:
+        return await m.answer(t(lang, "cap_full", n=e.limit))
+    wait = await m.answer("⏳ YouTube tekshirilmoqda…")
+    loop = asyncio.get_running_loop()
+    last = {"txt": ""}
+
+    def _progress(pct, speed, eta):
+        txt = f"⬇️ Yuklanmoqda: {pct}%" if pct >= 0 else "⬇️ Yuklanmoqda…"
+        if txt != last["txt"]:
+            last["txt"] = txt
+            asyncio.run_coroutine_threadsafe(wait.edit_text(txt), loop)
+    try:
+        r = await ytdl.fetch_and_queue(url, chat_id=m.chat.id, user_id=m.from_user.id, lang=lang, target=(cfg.dub_langs() or ["uz"])[0],
+                                       mode="only" if "only" in low else "bg", queue=queue, job_cls=Job, storage_dir=cfg.get("storage_dir"),
+                                       is_admin=cfg.is_admin(m.from_user.id), attested="own" in low,
+                                       max_minutes=cfg.get_int("max_minutes", 10), progress=_progress)
+    except ytdl.YtdlError as e:
+        logging.warning("ytdub rad etildi [%s]: %s", e.code, e)
+        return await wait.edit_text("❌ " + str(e))
+    except _cap().DailyCapReached as e:
+        return await wait.edit_text(t(lang, "cap_full", n=e.limit))
+    except Exception:  # noqa: BLE001
+        logging.exception("ytdub kutilmagan xato")
+        return await wait.edit_text("❌ Kutilmagan xato. Video faylni to'g'ridan-to'g'ri yuboring.")
+    db.log_job(m.from_user.id)
+    logging.info("ytdub navbatga: id=%s asos=%s %.0fs", r["video_id"], r["basis"], r["duration"])
+    await wait.edit_text(t(lang, "queued", pos=queue.qsize()))
+
+
 @dp.message(Command("dublink"), StateFilter(None))
 async def cmd_dublink(m: Message):
     parts = (m.text or "").split()
@@ -835,8 +883,8 @@ async def worker(bot: Bot, n: int = 0):
 
 
 async def main():
-    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube") if (Path(__file__).parent / (n + ".py")).exists()]
-    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube"} - set(_have))) or "-")
+    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf") if (Path(__file__).parent / (n + ".py")).exists()]
+    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf"} - set(_have))) or "-")
     api_url = cfg.get("bot_api_url")
     session = (AiohttpSession(api=TelegramAPIServer.from_base(api_url), timeout=300) if api_url
                else AiohttpSession(timeout=300))   # katta videoni backup kanalga yuborishda 60 s yetmaydi

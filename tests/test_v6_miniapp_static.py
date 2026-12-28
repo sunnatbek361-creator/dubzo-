@@ -96,7 +96,7 @@ class SponsorWebViewStatic(unittest.TestCase):
 
 class CommandGuardStatic(unittest.TestCase):
     """Bot buyruqlari: STATIK tekshiruv — admin buyruqlari faqat admin filtri ostida (aiogram yo'q — haqiqiy bot sinovi BLOCKED)."""
-    PUBLIC = {"start", "cancel", "ref", "help", "dublink"}   # dublink: ruxsat ichkarida cfg.dub_allowed bilan tekshiriladi (test_v618_fix)
+    PUBLIC = {"start", "cancel", "ref", "help", "dublink", "ytdub"}   # dublink/ytdub: ruxsat ichkarida cfg.dub_allowed + huquq darvozasi bilan tekshiriladi (test_v618_fix)
 
     def _src(self, n):
         return open(os.path.join(ROOT, n), encoding="utf-8").read()

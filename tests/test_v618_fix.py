@@ -107,14 +107,16 @@ class YouTubeLink(unittest.TestCase):
         import youtube
         self.assertIn("noto'g'ri", youtube.reply_text("uz", None, bad_id=True))
 
-    def test_no_downloader_in_codebase(self):
-        """ToS: yuklab olish/himoyani aylanib o'tish vositalari kodda va requirements da YO'Q."""
+    def test_downloader_only_in_gated_module_without_circumvention(self):
+        """v6.19: yt-dlp faqat ytdl.py da (huquq darvozasi bilan); cookie/proksi/geo-bypass/PO-token ishlatilmaydi."""
         import re
-        pat = r"yt[-_]dlp|youtube[-_]dl|pytube|pytubefix"
-        for f in Path(ROOT).glob("requirements*.txt"):
-            self.assertFalse(re.search(pat, f.read_text().lower()), f.name)
         for f in Path(ROOT).glob("*.py"):
-            self.assertFalse(re.search(r"^\s*(import|from)\s+(yt_dlp|youtube_dl|pytube|pytubefix)", f.read_text(), re.M), f.name)
+            src = f.read_text()
+            if re.search(r"^\s*(import|from)\s+(yt_dlp|youtube_dl|pytube|pytubefix)", src, re.M):
+                self.assertEqual(f.name, "ytdl.py", f.name)
+            if f.name != "ytdl.py":
+                continue
+            self.assertFalse(re.search(r"cookiefile|cookiesfrombrowser|po_token|\"proxy\"|geo_bypass\"?:\s*True|extractor_args", src), f.name)
 
     def test_handler_is_text_only_and_does_not_touch_upload(self):
         """Havola handleri faqat matnli xabarga (F.text) va state=None da ishlaydi; video yuborish handlerlari alohida."""
@@ -154,6 +156,8 @@ class LinkDub(unittest.TestCase):
         src = (Path(ROOT) / "main.py").read_text()
         i = src.index("async def _dub_from_link(")
         self.assertIn("cfg.dub_allowed(m.from_user.id)", src[i:i + 600])
+        j = src.index("async def cmd_ytdub(")
+        self.assertIn("cfg.dub_allowed(m.from_user.id)", src[j:j + 1500])
 
     def test_classify(self):
         import linkdub
@@ -201,6 +205,153 @@ class LinkDub(unittest.TestCase):
                 self.go("https://cdn.example.org/a.mp4", td, download=bad)
             self.assertIn("403", str(cm.exception))
             self.assertEqual(list((Path(td) / "linkdub").glob("*")), [])
+
+
+class YtDlp(unittest.TestCase):
+    """SINTETIK: yt-dlp soxta (ydl_factory). Real YouTube/yt-dlp bilan tekshirilmagan — sandboxda tarmoq va yt-dlp yo'q (NOT VERIFIED)."""
+
+    class FakeYDL:
+        def __init__(self, info=None, fail=None, write=True, hooks=True):
+            self.info, self.fail, self.write, self.hooks = info or {}, fail, write, hooks
+
+        def factory(self):
+            outer = self
+
+            class Y:
+                def __init__(s, opts):
+                    s.opts = opts
+                    outer.last_opts = opts
+
+                def __enter__(s):
+                    return s
+
+                def __exit__(s, *a):
+                    return False
+
+                def extract_info(s, url, download=True):
+                    if outer.fail:
+                        raise Exception(outer.fail)
+                    if download:
+                        for h in s.opts.get("progress_hooks", []):
+                            h({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100, "speed": 1000, "eta": 3})
+                            h({"status": "finished"})
+                        if outer.write:
+                            out = Path(s.opts["outtmpl"]).parent / "abcdefghijk.mp4"
+                            out.write_bytes(b"x" * 64)
+                    return dict(outer.info)
+            return Y
+
+    INFO = {"id": "dQw4w9WgXcQ", "title": "Test", "duration": 120.0, "license": "Creative Commons Attribution license (reuse allowed)", "age_limit": 0}
+
+    def run_fq(self, td, info=None, **kw):
+        import asyncio, ytdl
+        f = self.FakeYDL(info or dict(self.INFO))
+        q = LinkDub.Q()
+        args = dict(chat_id=1, user_id=2, lang="uz", target="uz", mode="bg", queue=q, job_cls=LinkDub.J, storage_dir=td, is_admin=False, attested=False,
+                    max_minutes=10, ydl_factory=f.factory(), probe=lambda p: {"duration": 120.0, "vcodec": "h264"})
+        args.update(kw)
+        return f, q, asyncio.run(ytdl.fetch_and_queue("https://youtu.be/dQw4w9WgXcQ?list=PL1&t=5", **args))
+
+    def test_cc_video_downloaded_queued_and_options_safe(self):
+        with tempfile.TemporaryDirectory() as td:
+            f, q, r = self.run_fq(td)
+            self.assertEqual(r["basis"], "cc")
+            self.assertEqual(len(q.jobs), 1)
+            self.assertTrue(Path(q.jobs[0].local_path).exists())
+            o = f.last_opts
+            self.assertTrue(o["noplaylist"])
+            self.assertIn("height<=720", o["format"])
+            self.assertLessEqual(o["max_filesize"], 400 * 1048576)
+            self.assertFalse(o["geo_bypass"])
+            for k in ("cookiefile", "cookiesfrombrowser", "proxy"):
+                self.assertNotIn(k, o)
+
+    def test_rights_gate(self):
+        import ytdl
+        nocc = dict(self.INFO, license="Standard YouTube License")
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ytdl.YtdlError) as cm:
+                self.run_fq(td, nocc)
+            self.assertEqual(cm.exception.code, "rights")
+            with self.assertRaises(ytdl.YtdlError):                       # admin emas, 'own' tasdig'i ham o'tmaydi
+                self.run_fq(td, nocc, attested=True, is_admin=False)
+            with self.assertRaises(ytdl.YtdlError):                       # admin, tasdiqsiz
+                self.run_fq(td, nocc, is_admin=True, attested=False)
+            f, q, r = self.run_fq(td, nocc, is_admin=True, attested=True)
+            self.assertEqual(r["basis"], "own")
+            self.assertEqual(len(q.jobs), 1)
+
+    def test_limits_checked_before_download(self):
+        import ytdl
+        cases = {"live": dict(self.INFO, is_live=True), "age": dict(self.INFO, age_limit=18), "long": dict(self.INFO, duration=99999.0),
+                 "auth": dict(self.INFO, availability="needs_auth"), "playlist": dict(self.INFO, _type="playlist", entries=[1]),
+                 "big": dict(self.INFO, filesize=900 * 1048576)}
+        for code, info in cases.items():
+            with tempfile.TemporaryDirectory() as td:
+                with self.assertRaises(ytdl.YtdlError, msg=code) as cm:
+                    self.run_fq(td, info)
+                self.assertFalse((Path(td) / "ytdl").exists() and any((Path(td) / "ytdl").iterdir()), code)   # yuklashdan oldin to'xtadi
+
+    def test_error_mapping_clear_reasons_no_bypass(self):
+        import ytdl
+        cases = {"Sign in to confirm you're not a bot": "botcheck", "Private video": "private", "Sign in to confirm your age": "age",
+                 "The uploader has not made this video available in your country": "geo", "HTTP Error 429: Too Many Requests": "ratelimit",
+                 "Video unavailable": "unavailable", "The read operation timed out": "network", "weird": "error"}
+        for msg, code in cases.items():
+            e = ytdl.map_error(msg)
+            self.assertEqual(e.code, code, msg)
+            self.assertTrue(str(e))
+
+    def test_download_failure_cleans_up_and_nothing_queued(self):
+        import asyncio, ytdl
+        with tempfile.TemporaryDirectory() as td:
+            f = self.FakeYDL(dict(self.INFO), fail=None)
+            calls = {"n": 0}
+            base = f.factory()
+
+            class Y(base):
+                def extract_info(s, url, download=True):
+                    if download:
+                        (Path(s.opts["outtmpl"]).parent / "partial.part").write_bytes(b"x")
+                        raise Exception("The read operation timed out")
+                    return dict(TestInfo)
+            TestInfo = dict(self.INFO)
+            q = LinkDub.Q()
+            with self.assertRaises(ytdl.YtdlError) as cm:
+                asyncio.run(ytdl.fetch_and_queue("https://youtu.be/dQw4w9WgXcQ", chat_id=1, user_id=2, lang="uz", target="uz", mode="bg", queue=q,
+                                                 job_cls=LinkDub.J, storage_dir=td, is_admin=False, ydl_factory=Y,
+                                                 probe=lambda p: {"duration": 1, "vcodec": "h"}))
+            self.assertEqual(cm.exception.code, "network")
+            self.assertEqual(q.jobs, [])
+            self.assertEqual(list((Path(td) / "ytdl").iterdir()), [])
+
+    def test_progress_reported_and_missing_ytdlp_message(self):
+        import ytdl
+        seen = []
+        with tempfile.TemporaryDirectory() as td:
+            self.run_fq(td, progress=lambda pct, sp, eta: seen.append(pct))
+        self.assertIn(50, seen)
+        if not ytdl.available():
+            with self.assertRaises(ytdl.YtdlError) as cm:
+                ytdl.extract_meta("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual(cm.exception.code, "missing")
+
+    def test_bad_url_and_stale_cleanup(self):
+        import asyncio, ytdl, os, time
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ytdl.YtdlError):
+                asyncio.run(ytdl.fetch_and_queue("https://youtu.be/short", chat_id=1, user_id=2, lang="uz", target="uz", mode="bg",
+                                                 queue=LinkDub.Q(), job_cls=LinkDub.J, storage_dir=td, is_admin=False))
+            old = Path(td) / "ytdl" / "old"
+            old.mkdir(parents=True)
+            (old / "x.part").write_bytes(b"1")
+            t0 = time.time() - 10 * 3600
+            os.utime(old, (t0, t0))
+            new = Path(td) / "ytdl" / "new"
+            new.mkdir()
+            self.assertEqual(ytdl.cleanup_stale(td, 6), 1)
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
 
 
 if __name__ == "__main__":

@@ -405,7 +405,7 @@ def suspect_ratio(segments) -> float:
     return sum(1 for t in long_ if lang_guess(t) == "unknown") / len(long_)
 
 
-def robust_transcribe(path: str, transcribe_fn, vad_fn=None, cut_fn=None, retries: int = 3, sleep=time.sleep, language: str = "", log_fn=None):
+def robust_transcribe(path: str, transcribe_fn, vad_fn=None, cut_fn=None, retries: int = 3, sleep=time.sleep, language: str = "", log_fn=None, workers: int = 1):
     """Mustahkam STT: (1) butun fayl, bo'sh/xatoda qayta urinish; (2) VAD bo'yicha tushib qolgan nutq oraliqlari alohida qayta transkripsiya
     (qisqa bo'lakda til alohida aniqlanadi); (3) tilni aniqlab bo'lmagan segmentlar bo'lakda aniq til bilan qayta.
     transcribe_fn(path, language=None)->[(s,e,text)]; vad_fn()->[(s,e)]; cut_fn(s,e)->path|None. -> (segments, meta)."""
@@ -438,20 +438,35 @@ def robust_transcribe(path: str, transcribe_fn, vad_fn=None, cut_fn=None, retrie
         gaps = coverage_gaps(regions, seg) if regions else []
     meta["gap_regions"] = len(gaps)
     extra = []
-    for gs, ge in gaps[:200]:
+
+    def _gap(g):
+        gs, ge = g
         clip = cut_fn(max(gs - 0.2, 0.0), ge + 0.2)
         if not clip:
-            continue
+            return []
+        errs = []
         for lg in ([language or None] if (language or not seg) else [None]):
             try:
                 got = transcribe_fn(clip, language=lg)
             except Exception as e:  # noqa: BLE001
-                meta["errors"].append("gap:" + type(e).__name__)
+                errs.append("gap:" + type(e).__name__)
                 continue
             if got:
                 off = max(gs - 0.2, 0.0)
-                extra += [(s + off, e + off, str(t).strip()) for s, e, t in got if str(t).strip()]
-                break
+                return [(s + off, e + off, str(t).strip()) for s, e, t in got if str(t).strip()], errs
+        return [], errs
+
+    todo = gaps[:200]
+    if workers > 1 and len(todo) > 1:          # v6.19: mustaqil bo'laklar PARALLEL (natija vaqt tartibida birlashtiriladi)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as ex:
+            results = list(ex.map(_gap, todo))
+    else:
+        results = [_gap(g) for g in todo]
+    for r in results:
+        if isinstance(r, tuple):
+            extra += r[0]
+            meta["errors"] += r[1]
     meta["gap_recovered"] = len(extra)
     seg = merge_segments(seg, extra)
     meta["suspect_before"] = round(suspect_ratio(seg), 3)

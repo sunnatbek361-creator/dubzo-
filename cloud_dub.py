@@ -25,6 +25,7 @@ from typing import Callable
 import aiohttp
 
 import config as cfg
+import perf
 from pipeline import (
     MAX_SPEEDUP,
     VOICES,
@@ -1407,7 +1408,17 @@ def _segment_clips(video: str, segments, speakers, per_speaker: int = 12, cap: i
         return {k: v for k, v in ex.map(cut, picked.items()) if v}
 
 
-def _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_genders, speech_durs, on_stage=None):
+def _prefetch_gender_votes(video, segments, pjob=None):
+    """v6.19: Gemini AUDIO jins ovozlari tarjima bilan PARALLEL olinadi (bo'laklar tanlovi spikerga bog'liq emas: <=100 bo'lakda barchasi olinadi)."""
+    import geminitr
+    import perf
+    perf.adopt(pjob)
+    clips = _segment_clips(video, segments, ["S"] * len(segments))
+    votes_raw = geminitr.segment_gender_run(clips, env_get=lambda k: cfg.get(k) or "", secret_get=cfg.secret) if clips else {}
+    return len(clips), votes_raw
+
+
+def _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_genders, speech_durs, on_stage=None, prefetched=None):
     """Jinsni 3 dalil bo'yicha qayta hal qiladi: Gemini AUDIO (har bir bo'lak) + F0 akustikasi + tarjimon matni.
     Bir personaj ichida ikkala jins eshitilsa, ularni ajratadi. Har qanday xatoda mavjud natija o'zgarmaydi."""
     if (cfg.get("gemini_gender") or "1").lower() in ("0", "off", "false", "no"):
@@ -1417,8 +1428,12 @@ def _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_g
     try:
         import geminitr
         from voice_gender import DEFAULT_T, adaptive_threshold, fuse_segments
-        clips = _segment_clips(video, segments, speakers)
-        votes_raw = geminitr.segment_gender_run(clips, env_get=lambda k: cfg.get(k) or "", secret_get=cfg.secret) if clips else {}
+        if prefetched is not None:
+            _n_clips, votes_raw = prefetched.result(timeout=max(cfg.get_int("gemini_voice_deadline_s", 60), 10) + 30)
+            clips = range(_n_clips)
+        else:
+            clips = _segment_clips(video, segments, speakers)
+            votes_raw = geminitr.segment_gender_run(clips, env_get=lambda k: cfg.get(k) or "", secret_get=cfg.secret) if clips else {}
         votes = {int(k): v for k, v in votes_raw.items()}
         T = adaptive_threshold([h[1] for h in hints if h[1] and h[2]]) or DEFAULT_T
         new_g, new_s, new_hz, rep = fuse_segments(genders, speakers, spk_hz, votes, speech_durs, [h[1] for h in hints],
@@ -1534,7 +1549,7 @@ def mux(
 
 
 # ---------- Asosiy ----------
-def dub(
+def _dub_impl(
     video: str,
     out_path: str,
     target: str,
@@ -1578,6 +1593,7 @@ def dub(
         v_start=media["v_start"], a_start=media["a_start"], channels=media["channels"],
     )
 
+    perf.mark("stt")
     if on_stage:
         on_stage("stt")
     import stagecache
@@ -1598,17 +1614,20 @@ def dub(
         from audiodiag import vad_segments
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         n_cut = [0]
+        _cut_lock = threading.Lock()
 
         def _cut(a, b):
-            n_cut[0] += 1
-            out = wd / f"gap_{n_cut[0]}.mp3"
+            with _cut_lock:
+                n_cut[0] += 1
+                _n = n_cut[0]
+            out = wd / f"gap_{_n}.mp3"
             try:
                 run(["ffmpeg", "-y", "-ss", f"{a:.3f}", "-t", f"{max(b - a, 0.3):.3f}", "-i", mp3, "-ac", "1", "-ar", "16000", "-b:a", "48k", str(out)])
                 return str(out) if out.exists() and out.stat().st_size > 500 else None
             except Exception:  # noqa: BLE001
                 return None
         segs_, meta_ = dialogue.robust_transcribe(mp3, transcribe, lambda: vad_segments(x, 8000, min_len=0.6, max_len=25.0, gap=0.4), _cut,
-                                                  retries=cfg.get_int("stt_retries", 3))
+                                                  retries=cfg.get_int("stt_retries", 3), workers=max(1, min(6, cfg.get_int("stt_workers", 4))))
         _stt_meta.update(meta_)
         return [list(s) for s in segs_]
 
@@ -1621,6 +1640,7 @@ def dub(
     segments = [(float(a), float(b), str(t)) for a, b, t in _raw]
     if _hit:
         logging.info("STT bosqichi checkpoint'dan tiklandi (API chaqirilmadi)")
+    perf.mark("subs")
     # v6.16: subtitr zaxirasi (ichki subtitr -> OCR). STT yetarli bo'lsa va sub_mode=fallback: hech narsa o'zgarmaydi (faqat vaqt o'lchanadi)
     _fused, _sub_meta = None, {}
     _t0 = time.perf_counter()
@@ -1665,6 +1685,7 @@ def dub(
     speech_durs: list[float] = []
     max_slots: list[float] = []
     budgets: list[float] = []
+    perf.mark("audio_profile")
     # v6.11: 1-bosqich — video audio tahlili (parallel + keshlangan). Tugamaguncha tarjima/TTS/ovoz biriktirish boshlanmaydi.
     _use_pc = (cfg.get("profile_cache") or "1") != "0"
 
@@ -1684,7 +1705,15 @@ def dub(
 
     if on_stage:
         on_stage("tr")
+    perf.mark("translation")
     _t_tr = time.perf_counter()
+    _gfut = None
+    if (cfg.get("gender_parallel") or "1") != "0" and (cfg.get("gemini_gender") or "1").lower() not in ("0", "off", "false", "no") \
+            and cfg.secret("GEMINI_API_KEY_1") and 0 < len(segments) <= 100:
+        from concurrent.futures import ThreadPoolExecutor as _TPE
+        _gex = _TPE(max_workers=1, thread_name_prefix="gender")
+        _gfut = _gex.submit(_prefetch_gender_votes, video, segments, perf.current())
+        _gex.shutdown(wait=False)
     _tls.translator = ""
     _tr_in = [t for _, _, t in segments]
     _tr, _ = stagecache.cached(
@@ -1714,8 +1743,10 @@ def dub(
     except ImportError:
         pass
     genders, speakers, spk_hz = assign_speakers(hints, llm_genders, llm_speakers)
+    perf.mark("gender")
     genders, speakers, spk_hz = _gemini_gender_pass(video, segments, genders, speakers, spk_hz, hints, llm_genders,
-                                                    speech_durs, on_stage)
+                                                    speech_durs, on_stage, prefetched=_gfut)
+    perf.mark("speakers")
     genders, speakers, spk_hz = limit_speakers(genders, speakers, spk_hz, speech_durs, cfg.get_int("max_speakers", 6))
 
     # v6.10 ZERO-GUESS: jins faqat gendercls verdicti (sifat darvozasi + ko'p belgili tekshiruv) dan; ishonchli dalil yo'q -> UNCERTAIN -> neytral ovoz.
@@ -1807,6 +1838,7 @@ def dub(
     except Exception:  # noqa: BLE001
         logging.warning("video profili qurilmadi (personaj solishtirish eski usulda davom etadi)", exc_info=True)
 
+    perf.mark("tts")
     if on_stage:
         on_stage("tts")
     _t_tts = time.perf_counter()
@@ -1877,6 +1909,7 @@ def dub(
     _T["tts"] = round(time.perf_counter() - _t_tts, 3)
     logging.info("TTS qamrovi: %s", tts_stats)
 
+    perf.mark("mix_clips")
     if on_stage:
         on_stage("mux")
     ok_idx = [s_.idx for s_ in ledger.dialogs() if s_.tts_status == "ok"]
@@ -1922,6 +1955,7 @@ def dub(
         _order = sorted(clips_d)
         build_track([segments[i][0] for i in _order], [clips_d[i] for i in _order], total_s, track)
     _gate_win = dubflow.dub_windows(ledger) if (cfg.get("speech_gate") or "1") != "0" else []
+    perf.mark("mux")
     _t_mx = time.perf_counter()
     mux(
         video, track, out_path, mode,
@@ -1931,6 +1965,7 @@ def dub(
     _T["mux"] = round(time.perf_counter() - _t_mx, 3)
     _T["total"] = round(time.perf_counter() - _t_all, 3)
     ledger.meta["timings"] = _T
+    perf.mark("final_check")
     # v6.17: YAKUNIY CHIQISH VALIDATSIYASI (ffprobe/ffmpeg): fayl, oqimlar, A/V <= 0.10 s, davomiylik asl bilan, asl audio EMAS, dublyaj oynalari
     import finalcheck
     import qc
@@ -1949,3 +1984,22 @@ def dub(
     if _partial:
         logging.warning("natija QISMAN (partial): %s dialogdan %s tasi dublyajsiz; %s", _sum["dialog_segments"], _sum["undubbed_dialogs"], _fv.soft)
     return out_path
+
+
+def dub(video, out_path, target, mode, workdir, *args, **kwargs):
+    """v6.19: _dub_impl ni PERF o'lchovi bilan o'raydi: har bosqich vaqti, API kutish, CPU/RAM -> log + <workdir>/perf.json (xatoda ham)."""
+    pj = perf.begin_job(os.path.basename(str(video)))
+    pj.mark("probe_extract")
+    try:
+        return _dub_impl(video, out_path, target, mode, workdir, *args, **kwargs)
+    finally:
+        try:
+            summ = pj.finish()
+            summ["video"] = os.path.basename(str(video))
+            perf.log_summary(summ)
+            (Path(workdir) / "perf.json").write_text(json.dumps(summ, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            logging.debug("perf yozilmadi", exc_info=True)
+        perf.adopt(None)
+
+
