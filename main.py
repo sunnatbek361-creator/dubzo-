@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import re
 import shutil
 import signal
@@ -498,6 +499,46 @@ async def paid(m: Message):
     await m.answer(t(L(m.from_user.id), "premium_ok", days=days))
 
 
+# ---------- v6.18: ruxsat etilgan to'g'ridan-to'g'ri video havola -> dublyaj ----------
+async def _dub_from_link(m: Message, url: str, mode: str = "bg"):
+    import linkdub
+    lang = L(m.from_user.id)
+    if not cfg.dub_allowed(m.from_user.id):
+        return await m.answer(t(lang, "dub_closed"))
+    if not pipeline.is_ready() and not cfg.is_admin(m.from_user.id):
+        return await m.answer(t(lang, "fail"))
+    import capacity
+    try:
+        capacity.check_accept(m.from_user.id)
+    except capacity.DailyCapReached as e:
+        return await m.answer(t(lang, "cap_full", n=e.limit))
+    target = (cfg.dub_langs() or ["uz"])[0]
+    wait = await m.answer("⏳ Havoladan yuklanmoqda…")
+    try:
+        r = await linkdub.fetch_and_queue(url, chat_id=m.chat.id, user_id=m.from_user.id, lang=lang, target=target, mode=mode, queue=queue,
+                                          job_cls=Job, storage_dir=cfg.get("storage_dir"),
+                                          max_minutes=0 if cfg.is_admin(m.from_user.id) else cfg.get_int("max_minutes", 10))
+    except linkdub.LinkDubError as e:
+        logging.warning("havoladan dublyaj rad etildi: %s", e)
+        return await wait.edit_text("❌ " + str(e))
+    except _cap().DailyCapReached as e:
+        return await wait.edit_text(t(lang, "cap_full", n=e.limit))
+    except Exception:  # noqa: BLE001
+        logging.exception("havoladan dublyaj xatosi")
+        return await wait.edit_text("❌ Havolani qayta ishlashda kutilmagan xato. Video faylni to'g'ridan-to'g'ri yuboring.")
+    db.log_job(m.from_user.id)
+    await wait.edit_text(t(lang, "queued", pos=queue.qsize()))
+
+
+@dp.message(Command("dublink"), StateFilter(None))
+async def cmd_dublink(m: Message):
+    parts = (m.text or "").split()
+    urls = [p for p in parts[1:] if URL_RE.match(p)]
+    if not urls:
+        return await m.answer("Foydalanish: /dublink <to'g'ridan-to'g'ri .mp4 havola> [only]\nFaqat ruxsat etilgan manba (YouTube va himoyalangan saytlar qabul qilinmaydi).")
+    await _dub_from_link(m, urls[0], "only" if "only" in [p.lower() for p in parts[1:]] else "bg")
+
+
 # ---------- Havolalar ----------
 @dp.message(StateFilter(None), F.text.regexp(URL_RE))
 async def link(m: Message):
@@ -509,6 +550,15 @@ async def link(m: Message):
         if sources.supported(u):
             from admin import import_start
             return await import_start(m, u)
+    import linkdub
+    if not cfg.is_admin(m.from_user.id) and linkdub.classify(URL_RE.search(m.text).group(0)) == "direct":
+        return await _dub_from_link(m, URL_RE.search(m.text).group(0))
+    import youtube          # v6.18: YouTube havolasi — taniladi, metadata ko'rsatiladi, aniq sabab aytiladi (yuklab OLINMAYDI)
+    if youtube.is_youtube_url(m.text):
+        _u, _vid = youtube.first_video(m.text)
+        meta = await youtube.fetch_meta(_vid) if _vid else None
+        logging.info("YouTube havola: id=%s holat=%s", _vid or "-", meta.status if meta else "bad_id")
+        return await m.answer(youtube.reply_text(lang, meta, bad_id=not _vid))
     for key, name in BLOCKED.items():
         if key in low:
             return await m.answer(t(lang, "link_blocked", site=name))
@@ -557,6 +607,8 @@ async def fsub_check(c: CallbackQuery, bot: Bot):
 
 dp.include_router(admin_router)
 dp.include_router(tts_admin_router)
+from adminreview_bot import router as adminreview_router  # noqa: E402
+dp.include_router(adminreview_router)
 
 
 async def _fix_library_startup():
@@ -643,6 +695,7 @@ async def worker(bot: Bot, n: int = 0):
         status_msg = None
         tkey = jobs.tracker.start(job, n)
         ok, err = False, ""
+        state, oc = "done", {}          # v6.17: done | partial (failed -> istisno)
         try:
             if not job.series_id:
                 status_msg = await bot.send_message(job.chat_id, t(job.lang, "working"))
@@ -680,7 +733,18 @@ async def worker(bot: Bot, n: int = 0):
                 await asyncio.to_thread(
                     pipeline.dub, src, out, job.target, job.mode, str(Path(tmp) / "w"), on_stage=on_stage,
                     voice_scope=(f"series:{job.series_id}" if job.series_id else ""), episode=int(getattr(job, "ep", 0) or 0),
+                    job_id=int(getattr(job, "jid", 0) or 0),
                 )
+            if job.mode != "raw":
+                # v6.17: ASL VIDEO HECH QACHON dublyaj sifatida yuborilmaydi. Yuborish faqat job natijasi (outcome.json: done/partial),
+                # fayl yo'li/hajmi/SHA-256 mosligi va "fayl asl video emas" tekshiruvidan keyin.
+                import finalcheck
+                import qc as _qc
+                if os.path.realpath(out) == os.path.realpath(src):
+                    raise _qc.QualityFailure("final fayl yo'li asl video yo'li bilan bir xil")
+                state, why, oc = await asyncio.to_thread(finalcheck.gate_for_send, src, out, str(Path(tmp) / "w"))
+                if state == "failed":
+                    raise _qc.QualityFailure(why)
             if job.mode != "raw" and cfg.get("qc_enabled") != "0":
                 import qc                    # sifat nazorati: sifatsiz natija katalogga qo'yilmaydi (faststart store_episode'da ta'minlanadi)
                 rep = await asyncio.to_thread(qc.check, src, out, require_faststart=False)
@@ -688,7 +752,24 @@ async def worker(bot: Bot, n: int = 0):
                 if not rep.ok:
                     raise qc.QualityFailure(rep.text())
                 logging.info("QC OK: %s", rep.metrics)
-            if job.series_id:
+            if state == "partial":
+                # QISMAN natija to'liq tayyor deb ko'rsatilmaydi: katalogga/Mini App'ga qo'yilmaydi; foydalanuvchiga aniq xabar; video faqat admin'ga
+                info = {"dubbed": oc.get("dubbed", 0), "dialogs": oc.get("dialogs", 0)}
+                if cfg.is_admin(job.user_id):
+                    chat_file = await asyncio.to_thread(pipeline.shrink, out)
+                    await bot.send_video(job.chat_id, FSInputFile(chat_file), protect_content=True, caption=t(job.lang, "partial_caption", **info))
+                    rep = tts_bridge.read_report(Path(tmp) / "w")
+                    if rep:
+                        await bot.send_message(job.chat_id, rep)
+                else:
+                    await bot.send_message(job.chat_id, t(job.lang, "partial_notice", **info))
+                if status_msg:
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
+                err = "PARTIAL: " + f"{info['dubbed']}/{info['dialogs']} dialog dublyaj qilindi"
+            elif job.series_id:
                 await library.store_episode(bot, out, job)
                 rep = tts_bridge.read_report(Path(tmp) / "w") if job.mode != "raw" else ""
                 await bot.send_message(job.chat_id, f"✅ №{job.series_id} · {job.ep}-qism · {job.target} saqlandi"
@@ -725,8 +806,17 @@ async def worker(bot: Bot, n: int = 0):
             ok = True
         except Exception as e:
             err = f"{type(e).__name__}: {e}"
+            if type(e).__name__ == "WaitingAdminReview":      # v6.13: xato emas — admin tasdig'i kutilmoqda (boshqa spikerlar tayyor)
+                logging.info("job %s WAITING_ADMIN_REVIEW: %s", getattr(job, "jid", 0), e)
+                try:
+                    import adminreview_bot
+                    await adminreview_bot.notify(bot, list(getattr(e, "review_ids", []) or []), job)
+                    await bot.send_message(job.chat_id, "⏳ Video admin tasdig'ini kutmoqda (noaniq ovoz/til). Tasdiqlangach avtomatik davom etadi.")
+                except Exception:
+                    logging.exception("admin tekshiruvi xabari yuborilmadi")
+                continue
             logging.exception("job failed")
-            msg = t(job.lang, "fail")
+            msg = t(job.lang, "fail_quality" if type(e).__name__ in ("QualityFailure", "WaitingAdminReview") else "fail")
             if cfg.is_admin(job.user_id):
                 detail = f"{type(e).__name__}: {e}".strip(": ")
                 msg += f"\n\nℹ️ {detail[:300]}"
@@ -737,7 +827,7 @@ async def worker(bot: Bot, n: int = 0):
         finally:
             stages = jobs.tracker.finish(tkey, ok, err)
             try:    # DBdagi job holati: done / qayta urinish / failed + bosqich vaqtlari (/perf)
-                await queue.finish(job, ok, err, stages)
+                await queue.finish(job, ok, err, stages, outcome=state if ok else "done")
             except Exception:
                 logging.exception("job holatini saqlab bo'lmadi")
             shutil.rmtree(tmp, ignore_errors=True)
@@ -745,6 +835,8 @@ async def worker(bot: Bot, n: int = 0):
 
 
 async def main():
+    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube") if (Path(__file__).parent / (n + ".py")).exists()]
+    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube"} - set(_have))) or "-")
     api_url = cfg.get("bot_api_url")
     session = (AiohttpSession(api=TelegramAPIServer.from_base(api_url), timeout=300) if api_url
                else AiohttpSession(timeout=300))   # katta videoni backup kanalga yuborishda 60 s yetmaydi
@@ -778,6 +870,8 @@ async def main():
         asyncio.create_task(worker(bot, i))
     logging.info("Ishchilar soni: %d (bir vaqtda %d video)", n_workers, n_workers)
     asyncio.create_task(backup_db_loop(bot))
+    import adminreview_bot
+    asyncio.create_task(adminreview_bot.sweeper(queue))
     asyncio.create_task(_fix_library_startup())
     await runner.autostart()
     stop_event = asyncio.Event()

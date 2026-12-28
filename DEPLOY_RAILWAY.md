@@ -39,3 +39,6 @@ Settings → Networking → **Generate Domain**. `RAILWAY_PUBLIC_DOMAIN` avtomat
 | VoiceLab 401/403 | Kalit noto'g'ri; **API tekshirish** muvaffaqiyatli bo'lsa provayder qayta yoqiladi |
 | VoiceLab 402 / Gapi `insufficient_balance` | Balans tugagan: bot avtomatik keyingi provayderga o'tadi (Gapi beta balansi Toshkent yarim tunida to'ldiriladi) |
 | Hamma TTS ishlamadi | Bot eski TTS yo'liga (Edge) qaytadi; `TTS_ENGINE=legacy` bilan butunlay eski rejim |
+
+## Muhim: papka tuzilishi (v6.18)
+Railway repo ILDIZIDAN quradi (Root Directory sozlanmagan). `dubzo/` ichki papka bo'lib qolsa, ildizdagi eski kod ishlaydi. Arxiv tarkibini repo ILDIZIGA ochib, eski `dubzo/` papkasini o'chiring. Tekshiruv: Railway logida `DUBZO v6.18 ishga tushdi`.

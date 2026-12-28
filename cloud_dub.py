@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import sys
 import urllib.request
 import wave
@@ -77,6 +78,13 @@ _LANG_NAMES = {
 
 
 # ---------- 0. Video tahlili va bir martalik audio ajratish ----------
+def _int_setting(key: str, default: int) -> int:
+    try:
+        return int(float(cfg.get(key) or default))
+    except (TypeError, ValueError):
+        return default
+
+
 def probe_media(video: str) -> dict:
     """Bitta ffprobe chaqiruvida video/audio davomiyligi, start_time va kanallar sonini qaytaradi."""
     out = subprocess.run(
@@ -128,6 +136,12 @@ def _rms(samples: array) -> float:
     return math.sqrt(sum(v * v for v in samples) / len(samples))
 
 
+def _stt_norm() -> str:
+    """v6.15: past ovozli videolar uchun FAQAT STT MP3 ga yumshoq tekislash (F0/gender/emotsiya PCM'i tegilmaydi). Standart o'chiq ("0"):
+    STT aniqligiga ta'siri real STT bilan O'LCHANMAGAN."""
+    return ",dynaudnorm=f=250:g=15:m=12:p=0.9" if str(cfg.get("stt_norm") or "0") == "1" else ""
+
+
 def extract_audio(
     video: str,
     mp3_out: str,
@@ -151,7 +165,7 @@ def extract_audio(
     if channels >= 2:
         fc = (
             f"[0:a]{align}aresample=16000,asplit=3[s_stt][s_mid][s_side];"
-            "[s_stt]aformat=sample_rates=16000:channel_layouts=mono[out_stt];"
+            f"[s_stt]aformat=sample_rates=16000:channel_layouts=mono{_stt_norm()}[out_stt];"
             "[s_mid]pan=mono|c0=0.5*c0+0.5*c1,aresample=8000,asplit=2[out_mid_full][m_bp];"
             "[m_bp]highpass=f=75,lowpass=f=650[out_f0];"
             "[s_side]pan=mono|c0=0.5*c0-0.5*c1,highpass=f=140,lowpass=f=5500,aresample=8000[out_side]"
@@ -165,7 +179,7 @@ def extract_audio(
         ]
     else:
         fc = (
-            f"[0:a]{align}aresample=16000,aformat=sample_rates=16000:channel_layouts=mono,asplit=2[out_stt][m_bp];"
+            f"[0:a]{align}aresample=16000,aformat=sample_rates=16000:channel_layouts=mono{_stt_norm()},asplit=2[out_stt][m_bp];"
             "[m_bp]aresample=8000,highpass=f=75,lowpass=f=650[out_f0]"
         )
         cmd += [
@@ -205,21 +219,24 @@ def stt_available() -> bool:
         return False
 
 
-def transcribe(mp3: str) -> list[tuple[float, float, str]]:
-    """Nutq -> matn: provmgr tartibi (stt_order, standart groq,cloudflare). Groq Whisper asosiy; Cloudflare Whisper zaxira."""
+def transcribe(mp3: str, language: str | None = None) -> list[tuple[float, float, str]]:
+    """Nutq -> matn: provmgr tartibi (stt_order, standart groq,cloudflare). Groq Whisper asosiy; Cloudflare Whisper zaxira.
+    v6.12: language (ixtiyoriy) — qisqa bo'lakda tilni aniq berish uchun; None = Whisper o'zi aniqlaydi."""
     import provmgr
     try:
-        return provmgr.call("stt", "transcribe", mp3)
+        return provmgr.call("stt", "transcribe", mp3, **({"language": language} if language else {}))
     except provmgr.ChainError as e:
         if e.all_skipped:
             raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)") from e
         raise RuntimeError("Nutqni matnga o'girib bo'lmadi: " + str(e)) from e
 
 
-def _groq_transcribe(mp3: str, key: str) -> list[tuple[float, float, str]]:
+def _groq_transcribe(mp3: str, key: str, language: str | None = None) -> list[tuple[float, float, str]]:
     async def go():
         form = aiohttp.FormData()
         form.add_field("model", cfg.get("groq_model") or "whisper-large-v3-turbo")
+        if language:
+            form.add_field("language", str(language)[:8])
         form.add_field("response_format", "verbose_json")
         form.add_field("timestamp_granularities[]", "segment")
         form.add_field("timestamp_granularities[]", "word")
@@ -232,6 +249,7 @@ def _groq_transcribe(mp3: str, key: str) -> list[tuple[float, float, str]]:
                     return await r.json()
 
     data = asyncio.run(go())
+    _tls.stt_lang = str(data.get("language") or "")          # v6.12: Whisper aniqlagan til (bo'lak bo'yicha tilni belgilash uchun)
     segs = [
         (float(x["start"]), float(x["end"]), x["text"].strip())
         for x in (data.get("segments") or [])
@@ -294,9 +312,20 @@ async def _groq_json(session: aiohttp.ClientSession, key: str, payload: dict):
         p.setdefault("reasoning_effort", "low")        # fikrlash tokenlari javobni kesib tashlamasin
     p.setdefault("max_completion_tokens", 8192)
     for attempt in (0, 1):
-        async with session.post(GROQ_CHAT_URL, headers=headers, json=p) as r:
-            body = await r.text()
-            status = r.status
+        for _rl in range(3):                      # v6.16: API limit (429) / vaqtincha server xatosi — Retry-After (maks 8 s) bilan 2 marta qayta
+            async with session.post(GROQ_CHAT_URL, headers=headers, json=p) as r:
+                body = await r.text()
+                status = r.status
+                _ra = (r.headers.get("Retry-After") or "") if hasattr(r, "headers") else ""
+            if status in (429, 500, 502, 503, 504) and _rl < 2:
+                try:
+                    _w = float(_ra)
+                except ValueError:
+                    _w = 1.5 * (_rl + 1)
+                logging.warning("Groq LLM %s — %.1f s kutib qayta uriniladi", status, min(_w, 8.0))
+                await asyncio.sleep(min(_w, 8.0))
+                continue
+            break
         if status == 200:
             return _extract_json(json.loads(body)["choices"][0]["message"]["content"])
         if status == 400 and "json" in body.lower():
@@ -364,6 +393,20 @@ def char_budget(seconds: float) -> int:
     return max(12, int(seconds * CPS_UZ))
 
 
+def _tr_spans(texts: list[str], max_items: int = 25, max_chars: int = 6000) -> list[tuple[int, int]]:
+    """v6.16: matnlarni chunklarga ajratadi — har chunk <= max_items qator VA <= max_chars belgi (juda uzun matn kichik qismlarga), tartib saqlanadi."""
+    spans, a, n = [], 0, 0
+    for i, t in enumerate(texts):
+        L = len(t or "")
+        if i > a and (i - a >= max_items or n + L > max_chars):
+            spans.append((a, i))
+            a, n = i, 0
+        n += L
+    if texts:
+        spans.append((a, len(texts)))
+    return spans
+
+
 def _groq_translate(
     texts: list[str],
     target: str,
@@ -378,14 +421,17 @@ def _groq_translate(
 
     models = [pref] + [m for m in GROQ_LLM_FALLBACKS if m != pref]
 
+    par = max(1, min(6, _int_setting("tr_parallel", 3)))          # v6.16: bir vaqtdagi chunklar (1 = eski ketma-ket xulq)
+    spans = _tr_spans(texts)
+
     async def go():
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as s:
             last_err: Exception | None = None
             for model in models:
                 try:
-                    out: list[tuple[str, str | None, str | None]] = []
-                    for start in range(0, len(texts), 25):
-                        end = min(start + 25, len(texts))
+                    sem = asyncio.Semaphore(par)
+
+                    async def one(start, end, _model=model):
                         chunk = []
                         for j in range(end - start):
                             idx = start + j
@@ -401,10 +447,17 @@ def _groq_translate(
                                 if hz:
                                     item["hz"] = round(hz)
                             chunk.append(item)
-                        # v6.9: kontekst — ASL satrlar (oldin: allaqachon tarjima qilingan o'zbekcha matn berilardi, prompt esa asl matn deydi)
+                        # v6.9: kontekst — ASL satrlar; v6.16: chunklar parallel bo'lsa ham qo'shni dialog konteksti (oldingi 4 / keyingi 2) saqlanadi
                         ctx = texts[max(0, start - 4):start]
                         nxt = texts[end:end + 2]
-                        out.extend(await _groq_llm_chunk(s, key, model, target, chunk, context=ctx, following=nxt))
+                        async with sem:
+                            return await _groq_llm_chunk(s, key, _model, target, chunk, context=ctx, following=nxt)
+
+                    parts = await asyncio.gather(*(one(a, b) for a, b in spans), return_exceptions=True)
+                    for p_ in parts:
+                        if isinstance(p_, BaseException):
+                            raise p_
+                    out = [x for p_ in parts for x in p_]                  # asl vaqt tartibida
                     _note_translator(f"Groq LLM · {model}" + ("" if model == pref else f" (zaxira; asosiy {pref} ishlamadi)"))
                     return out
                 except Exception as e:
@@ -538,16 +591,22 @@ def translate_with_speakers(
     """Matnlarni tarjima qiladi va personaj jinsi + ID sini qaytaradi."""
     if not texts:
         return [], [], []
-    try:
-        res = _llm_translate(texts, target, slots, hints=hints, budgets=budgets)
-        res = _qa_fix(texts, res, target, slots, hints, budgets)
-        return (
-            [r or t for (r, _, _), t in zip(res, texts)],
-            [g for _, g, _ in res],
-            [s for _, _, s in res],
-        )
-    except Exception:
-        logging.warning("LLM tarjima (Gemini/Groq) ishlamadi, Azure/Google zaxirasiga o'tildi", exc_info=True)
+    # v6.13: vaqtincha xato (429/timeout) bo'lsa eksponensial kutish bilan qayta uriniladi — personaj/jins belgilari yo'qolmasin
+    _tries = max(1, cfg.get_int("tr_llm_retries", 3))
+    for _k in range(_tries):
+        try:
+            res = _llm_translate(texts, target, slots, hints=hints, budgets=budgets)
+            res = _qa_fix(texts, res, target, slots, hints, budgets)
+            return (
+                [r or t for (r, _, _), t in zip(res, texts)],
+                [g for _, g, _ in res],
+                [s for _, _, s in res],
+            )
+        except Exception:
+            logging.warning("LLM tarjima (Gemini/Groq) %d/%d urinishda ishlamadi", _k + 1, _tries, exc_info=_k + 1 == _tries)
+            if _k + 1 < _tries:
+                time.sleep(min(float(cfg.get("tr_retry_backoff") or 0.5) * (2 ** _k), 8.0))
+    logging.warning("LLM tarjima ishlamadi, Azure/Google zaxirasiga o'tildi")
 
     return translate(texts, target, slots), [None] * len(texts), [None] * len(texts)
 
@@ -613,6 +672,18 @@ def translate(texts: list[str], target: str, slots: list[float] | None = None) -
     except Exception:
         logging.warning("LLM tarjima (Gemini/Groq) ishlamadi, Azure/Google zaxirasiga o'tildi", exc_info=True)
 
+    return _plain_translate(texts, target)
+
+
+def _plain_translate(texts: list[str], target: str) -> list[str]:
+    """v6.16: Azure/Google zaxirasi — bir xil matnlar BIR marta tarjima qilinadi (dedup), chunklar parallel (tr_parallel), natija asl tartibda."""
+    uniq = list(dict.fromkeys(texts))
+    res = _plain_translate_unique(uniq, target)
+    m = dict(zip(uniq, res))
+    return [m.get(t, t) for t in texts]
+
+
+def _plain_translate_unique(texts: list[str], target: str) -> list[str]:
     key = cfg.get("azure_translator_key")
     if key:
         try:
@@ -625,14 +696,13 @@ def translate(texts: list[str], target: str, slots: list[float] | None = None) -
     from deep_translator import GoogleTranslator
 
     _note_translator("Google Translate (zaxira: Gemini/Groq va Azure ishlamadi — sifat past bo'lishi mumkin)")
-    tr = GoogleTranslator(source="auto", target=target)
-    out = []
-    for i in range(0, len(texts), 30):
-        chunk = texts[i:i + 30]
+    def one(chunk):
+        tr = GoogleTranslator(source="auto", target=target)            # har oqim o'z tarjimoni (thread-xavfsiz)
         try:
             res = tr.translate_batch(chunk)
-            out.extend([r or t for r, t in zip(res, chunk)])
+            return [r or t for r, t in zip(res, chunk)]
         except Exception:
+            out = []
             for t in chunk:
                 try:
                     out.append(tr.translate(t) or _google_gtx(t, target))
@@ -641,7 +711,13 @@ def translate(texts: list[str], target: str, slots: list[float] | None = None) -
                         out.append(_google_gtx(t, target))
                     except Exception:
                         out.append(t)
-    return out
+            return out
+    chunks = [texts[i:i + 30] for i in range(0, len(texts), 30)]
+    par = max(1, min(4, _int_setting("tr_parallel", 3)))
+    if par == 1 or len(chunks) == 1:
+        return [x for c in chunks for x in one(c)]
+    with ThreadPoolExecutor(max_workers=par) as ex:
+        return [x for part in ex.map(one, chunks) for x in part]
 
 
 # ---------- 3. Erkak / ayol va personaj ajratish: voice_gender.py (YIN F0 + moslashuvchan chegara + personaj ovozlari) ----------
@@ -1063,7 +1139,10 @@ def _speaker_rate_offsets(speakers: list[str], genders: list[str]) -> dict[str, 
     out: dict[str, int] = {}
     cnt = {"male": 0, "female": 0}
     for sp in dict.fromkeys(speakers):
-        g = genders[speakers.index(sp)]
+        g = genders[speakers.index(sp)] if speakers.index(sp) < len(genders) else "neutral"
+        if g not in offs:        # v6.18: 'neutral'/noma'lum jins (UNCERTAIN spiker) — siljishsiz; ilgari KeyError('neutral') TTSManager'ni yiqitardi
+            out[sp] = 0
+            continue
         out[sp] = offs[g][cnt[g] % len(offs[g])]
         cnt[g] += 1
     return out
@@ -1371,58 +1450,87 @@ def mux(
     has_stereo_side: bool = True,
     side_ratio: float = 0.25,
     wd: Path | None = None,
+    gate_windows: list | None = None,
+    total_s: float = 0.0,
+    a_start: float | None = None,
 ):
-    """Dublyaj treki va vokalsiz fon ovozini vaqt kodlari (PTS) buzilmagan holda videoga yig'adi."""
-    if orig_audio is None:
+    """Dublyaj treki va vokalsiz fon ovozini videoga yig'adi. v6.17 vaqt chizig'i qoidasi (original video — yagona reference):
+    * T=0 — birinchi video kadr (PTS=v_start). Dublyaj treki, STT vaqtlari va asl audio (align_filter bilan) T-vaqtda.
+    * `-itsoffset` ISHLATILMAYDI (filtr grafida u amix/aresample'da yo'qolib, audio v_start gacha siljib qolardi) — o'rniga yakuniy
+      `adelay=v_start` bilan audio aniq video PTS'ida boshlanadi.
+    * `-shortest` va `-t` ISHLATILMAYDI: audio `apad+atrim` bilan aniq (v_start+total_s) uzunlikda; video oqimi nusxalanadi (kesilmaydi).
+    v6.12: gate_windows (faqat DUBLYAJ qilingan segmentlar) — asl nutq polosasi shu oynalarda bostiriladi (mixer.make_gated_bg)."""
+    import mixer
+    if orig_audio is None or a_start is None:
         m = probe_media(video)
-        orig_audio = m["has_a"]
-        v_start = m["v_start"]
-        has_stereo_side = m["channels"] >= 2
+        if orig_audio is None:
+            orig_audio, v_start, has_stereo_side = m["has_a"], m["v_start"], m["channels"] >= 2
+        if a_start is None:
+            a_start = m["a_start"]
+    total = total_s if total_s and total_s > 0 else probe_duration(video)
+    try:                                    # video oqimining HAQIQIY uzunligi (paket PTS): mkv/VFR da format.duration video oqimidan uzun bo'lishi mumkin
+        import finalcheck
+        _vi = finalcheck.stream_info(video).get("v")
+        if _vi and _vi["dur"] > 0.5:
+            total = _vi["dur"]
+    except Exception:  # noqa: BLE001
+        pass
+    v0 = v_start if v_start > 0.015 else 0.0
+    end_t = v0 + total
+    align = mixer.align_filter(a_start or 0.0, v_start or 0.0)
 
-    dub_in = 1
-    inputs = ["-i", video]
-    if v_start > 0.015:
-        inputs += ["-itsoffset", f"{v_start:.6f}"]
-    inputs += ["-i", track]
+    # v6.17: filtr grafiga FAQAT WAV kirishlar beriladi (ularning vaqti 0 dan boshlanadi) — videoning start_time/ts_offset ta'siri yo'q.
+    # Videoning o'zi `-copyts` bilan nusxalanadi (PTS o'zgarmaydi), audio esa aniq `adelay=v_start` bilan video PTS'iga qo'yiladi.
+    bg_stem, stem_aligned, orig_wav = None, False, None
+    if mode == "bg" and orig_audio and wd is not None:
+        bg_stem = _demucs_stem(video, wd)
+        if bg_stem is None and gate_windows:
+            try:
+                _db = float(cfg.get("speech_gate_db") or -30)
+            except ValueError:
+                _db = -30.0
+            bg_stem = mixer.make_gated_bg(video, gate_windows, str(Path(wd) / "gated_bg.wav"), Path(wd), total, db=_db, align=align)
+            stem_aligned = bg_stem is not None
+        if bg_stem is None:
+            orig_wav = str(Path(wd) / "orig_T.wav")
+            run(["ffmpeg", "-y", "-i", video, "-vn", "-af", f"{align}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo",
+                 "-t", f"{total + 0.1:.3f}", "-c:a", "pcm_s16le", orig_wav])
+    inputs = ["-copyts", "-i", video, "-i", track] + (["-i", bg_stem or orig_wav] if (bg_stem or orig_wav) else [])
 
-    bg_stem = _demucs_stem(video, wd) if (mode == "bg" and orig_audio and wd is not None) else None
-    if bg_stem:
-        if v_start > 0.015:
-            inputs += ["-itsoffset", f"{v_start:.6f}"]
-        inputs += ["-i", bg_stem]
-
+    tail_pad = f"adelay={int(round(v0 * 1000))}:all=1," if v0 > 0 else ""
+    tail_pad += f"apad=whole_dur={end_t:.3f},atrim=end={end_t:.3f},asetpts=N/SR/TB"
     base = ["ffmpeg", "-y"] + inputs
-    tail = ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest"]
-    if v_start <= 0.015:
+    tail = ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k"]
+    if v0 <= 0:
         tail += ["-avoid_negative_ts", "make_zero"]
     if out_path.lower().endswith(".mp4"):
         tail += ["-movflags", "+faststart"]
     tail.append(out_path)
 
-    if mode == "bg" and orig_audio:
+    if mode == "bg" and orig_audio and (bg_stem or orig_wav):
         if bg_stem:
+            stem_pre = "" if stem_aligned else align
             fc = (
                 "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,asplit=2[dub][sc];"
-                f"[2:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={min(1.5, _bg_level() * 1.4):.2f}[bg_in];"
+                f"[2:a]{stem_pre}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={min(1.5, _bg_level() * 1.4):.2f}[bg_in];"
                 "[bg_in][sc]sidechaincompress=threshold=0.03:ratio=3:attack=40:release=350:makeup=1[bg];"
-                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a]"
+                "[bg][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a0]"
             )
         else:
             fc = build_vocal_remove_filter(
-                dub_in=dub_in,
-                orig_in=0,
+                dub_in=1,
+                orig_in=2,
                 has_stereo_side=has_stereo_side,
                 side_ratio=side_ratio,
                 bg_level=_bg_level(),
                 method=(cfg.get("bg_method") or "keep"),
-            )
+            ).replace("[a]", "[a0]")
+        fc += f";[a0]{tail_pad}[a]"
         run(base + ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]"] + tail)
     else:
-        run(base + [
-            "-filter_complex",
-            "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95:level=0[a]",
-            "-map", "0:v:0", "-map", "[a]",
-        ] + tail)
+        fc = ("[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.25,alimiter=limit=0.95:level=0[a0];"
+              f"[a0]{tail_pad}[a]")
+        run(base + ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]"] + tail)
 
 
 # ---------- Asosiy ----------
@@ -1435,8 +1543,10 @@ def dub(
     on_stage: Callable[[str], None] | None = None,
     voice_scope: str = "",
     episode: int = 0,
+    job_id: int = 0,
 ) -> str:
-    """Bulut dublyaj konveyerini ishga tushiradi. voice_scope: personaj ovozlari doimiy saqlanadigan doira (masalan series:12)."""
+    """Bulut dublyaj konveyerini ishga tushiradi. voice_scope: personaj ovozlari doimiy saqlanadigan doira (masalan series:12).
+    v6.12/v6.13: har segment daftarda (dialogue.Ledger) hisobga olinadi; barcha dialoglar hisobga olinmaguncha video TAYYOR emas."""
     if target not in VOICES:
         raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {target}")
     try:
@@ -1446,13 +1556,22 @@ def dub(
         pass
     if not stt_available():
         raise RuntimeError("GROQ_API_KEY kiritilmagan (.env yoki /set groq_api_key ...)")
+    _t_all = time.perf_counter()
+    _T: dict = {}
     media = probe_media(video)
     total_s = media["dur"]
-    if not media["has_a"]:
-        raise RuntimeError("Videoda ovoz treki topilmadi")
-
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
+    video_src, media_src, no_audio = video, media, False
+    if not media["has_a"]:
+        # v6.16: ovozsiz video — subtitr (ichki/OCR) bo'lishi mumkin; shu holda jim audio trekli nusxa bilan davom etiladi (video oqimi nusxalanadi)
+        if (cfg.get("sub_mode") or "fallback").lower() == "off":
+            raise RuntimeError("Videoda ovoz treki topilmadi")
+        _sil = str(wd / "silent_src.mp4")
+        run(["ffmpeg", "-y", "-i", video, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-map", "0:v:0", "-map", "1:a:0",
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "32k", "-t", f"{total_s:.3f}", _sil])
+        video, no_audio = _sil, True
+        media = probe_media(video)
     mp3 = str(wd / "a.mp3")
     pcm, has_stereo_side, side_ratio = extract_audio(
         video, mp3, wd / "p8k.raw",
@@ -1464,20 +1583,90 @@ def dub(
     import stagecache
     _ck = stagecache.file_key(mp3)
     _use_ck = cfg.get("stage_checkpoints") != "0"
-    _raw, _hit = stagecache.cached("stt", _ck, lambda: [list(s) for s in transcribe(mp3)], _use_ck)
+    import dialogue
+    import dubflow
+    import mixer
+    import videoprofile
+    _pk = videoprofile.digest(pcm)
+    video_id = "v" + _pk[:20]
+    _stt_meta: dict = {}
+
+    def _do_stt():
+        if (cfg.get("stt_robust") or "1") == "0":
+            return [list(s) for s in transcribe(mp3)]
+        import numpy as np
+        from audiodiag import vad_segments
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        n_cut = [0]
+
+        def _cut(a, b):
+            n_cut[0] += 1
+            out = wd / f"gap_{n_cut[0]}.mp3"
+            try:
+                run(["ffmpeg", "-y", "-ss", f"{a:.3f}", "-t", f"{max(b - a, 0.3):.3f}", "-i", mp3, "-ac", "1", "-ar", "16000", "-b:a", "48k", str(out)])
+                return str(out) if out.exists() and out.stat().st_size > 500 else None
+            except Exception:  # noqa: BLE001
+                return None
+        segs_, meta_ = dialogue.robust_transcribe(mp3, transcribe, lambda: vad_segments(x, 8000, min_len=0.6, max_len=25.0, gap=0.4), _cut,
+                                                  retries=cfg.get_int("stt_retries", 3))
+        _stt_meta.update(meta_)
+        return [list(s) for s in segs_]
+
+    _t0 = time.perf_counter()
+    if no_audio:
+        _raw, _hit = [], False                       # jim sun'iy audio: STT chaqirilmaydi (hallutsinatsiya xavfi + bekor API sarfi)
+    else:
+        _raw, _hit = stagecache.cached("stt", _ck, _do_stt, _use_ck, accept=lambda r: bool(r))
+    _T["stt"] = round(time.perf_counter() - _t0, 3)
     segments = [(float(a), float(b), str(t)) for a, b, t in _raw]
     if _hit:
         logging.info("STT bosqichi checkpoint'dan tiklandi (API chaqirilmadi)")
+    # v6.16: subtitr zaxirasi (ichki subtitr -> OCR). STT yetarli bo'lsa va sub_mode=fallback: hech narsa o'zgarmaydi (faqat vaqt o'lchanadi)
+    _fused, _sub_meta = None, {}
+    _t0 = time.perf_counter()
+    try:
+        import numpy as _np
+        import subflow
+        from audiodiag import vad_segments as _vad
+
+        def _lang_of(t):
+            try:
+                import langs
+                r_ = langs.detect(t)
+                return r_.code if r_.conf >= 0.6 else ""
+            except Exception:  # noqa: BLE001
+                return ""
+        _vad_w = [] if no_audio else _vad(_np.frombuffer(pcm, dtype=_np.int16).astype(_np.float32) / 32768.0, 8000, min_len=0.6, max_len=25.0, gap=0.4)
+        segments, _fused, _sub_meta = subflow.run(video_src, wd, media_src["v_start"], segments, _vad_w, target, cfg.get, lang_of=_lang_of, no_audio=no_audio)
+    except Exception:  # noqa: BLE001
+        logging.warning("subtitr zaxirasi ishlamadi — STT natijasi bilan davom etiladi", exc_info=True)
+    _T["subs"] = round(time.perf_counter() - _t0, 3)
+    if _sub_meta.get("engaged"):
+        logging.info("subtitr zaxirasi ishladi: %s", {k: _sub_meta.get(k) for k in ("reason", "selected_stream", "ocr", "fusion")})
     if not segments:
-        raise RuntimeError("Nutq topilmadi")
+        raise RuntimeError("Nutq ham, subtitr ham topilmadi" if _sub_meta.get("mode") not in (None, "off") and (no_audio or _sub_meta.get("stt_insufficient")) else "Nutq topilmadi")
+    dubflow.save_transcript(video_id, _raw, _stt_meta, wd)
+    try:
+        import subflow
+        _lh = subflow.lang_hints(_fused, cfg.get)
+    except Exception:  # noqa: BLE001
+        _lh = {}
+    ledger = dialogue.Ledger(segments, hints=_lh, allowed_langs=(cfg.get("src_langs") or "auto"))
+    try:
+        import subflow
+        subflow.apply_to_ledger(ledger, _fused, _lh, (cfg.get("src_langs") or "auto"))
+    except Exception:  # noqa: BLE001
+        logging.warning("manba holati yozilmadi", exc_info=True)
+    ledger.meta["subs"] = _sub_meta
+    ledger.meta["stt"] = {k: v for k, v in _stt_meta.items() if k != "raw_pass1"}
+    ledger.meta["video_id"] = video_id
+    dubflow.apply_language_decisions(video_id, ledger)
 
     speech_durs: list[float] = []
     max_slots: list[float] = []
     budgets: list[float] = []
     # v6.11: 1-bosqich — video audio tahlili (parallel + keshlangan). Tugamaguncha tarjima/TTS/ovoz biriktirish boshlanmaydi.
-    import videoprofile
     _use_pc = (cfg.get("profile_cache") or "1") != "0"
-    _pk = videoprofile.digest(pcm)
 
     def _formant(_p, _s, _e):
         from voice_gender import formant_dispersion
@@ -1495,17 +1684,29 @@ def dub(
 
     if on_stage:
         on_stage("tr")
+    _t_tr = time.perf_counter()
     _tls.translator = ""
     _tr_in = [t for _, _, t in segments]
     _tr, _ = stagecache.cached(
         "tr", stagecache.file_key(mp3, {"t": _tr_in, "target": target, "sd": [round(x, 2) for x in speech_durs],
                                          "h": [(h[0], round(h[1] or 0)) for h in hints]}),
         lambda: [list(x) for x in translate_with_speakers(_tr_in, target, speech_durs, hints=hints, budgets=budgets)], _use_ck,
-        accept=lambda _r: not (getattr(_tls, "translator", "") or "").startswith(("Azure", "Google", "Cloudflare m2m100")))
+        accept=lambda _r: (not (getattr(_tls, "translator", "") or "").startswith(("Azure", "Google", "Cloudflare m2m100"))
+                           and all(dialogue.is_translated(a, b, target)[0] for a, b in zip(_tr_in, _r[0]) if dialogue.is_dialog(a))))
     texts, llm_genders, llm_speakers = _tr[0], _tr[1], _tr[2]
     texts = shorten_long_lines(texts, budgets, target)
+    # v6.12: har dialog tarjimasi tekshiriladi (bo'sh / asl matn bilan bir xil / maqsad tilida emas = YAROQSIZ); faqat yaroqsizlari qayta ishlanadi
+    ledger.apply_translations(texts, target)
+    if cfg.get("tr_retry") != "0" and ledger.untranslated():
+        def _batch(ts):
+            return [r[0] for r in _llm_translate(ts, target, None)]
+        _fx = dialogue.fix_translations(ledger, _batch, lambda t: translate([t], target)[0], target)
+        ledger.event("translation_fix", **_fx)
+        logging.info("tarjima tuzatish: %s; qolgan yaroqsiz=%d", _fx, len(ledger.untranslated()))
+    texts = [s_.tr if (s_.kind == "dialog" and s_.tr_status == "ok") else texts[i] for i, s_ in enumerate(ledger.segs)]
+    _T["translation"] = round(time.perf_counter() - _t_tr, 3)
     try:                                           # v6.7: bo'sh/qilinmagan/takroriy tarjimani tayyor deb belgilamaslik
-        if cfg.get("qc_enabled") != "0":
+        if cfg.get("qc_enabled") != "0" and not ledger.untranslated():
             import qc
             _rep = qc.check_translation([t for _, _, t in segments], texts)
             if not _rep.ok:
@@ -1537,6 +1738,66 @@ def dub(
             if cfg.get("tts_uncertain_policy") == "allow_any":
                 uncertain_idx = set()
 
+    # v6.12/v6.13: spiker holati + ADMIN INSON TEKSHIRUVI. UNCERTAIN jins/til admin tasdig'isiz erkak/ayol ovoziga o'tmaydi; boshqa spikerlar to'xtatilmaydi.
+    ledger.set_speakers(speakers)
+    applied_admin: dict = {}
+    # v6.14: EMOTSIYA (personaj identifikatsiyasidan ALOHIDA). off | detect (faqat aniqlash+hisobot, standart) | apply (TTS qator parametrlariga cheklangan siljish)
+    emo_results: list = []
+    _emo_mode = (cfg.get("emotion_mode") or "detect").lower()
+    if _emo_mode != "off":
+        try:
+            import emotion
+            emo_results, _ebase = emotion.analyze(pcm, segments, [t for _, _, t in segments], speakers)
+            for s_, r_ in zip(ledger.segs, emo_results):
+                s_.emotion = r_.to_dict()
+            ledger.meta["emotion"] = emotion.summary(emo_results)
+            logging.info("emotsiya: %s", ledger.meta["emotion"])
+        except Exception:  # noqa: BLE001
+            logging.warning("emotsiya aniqlanmadi (dublyaj emotsiyasiz davom etadi)", exc_info=True)
+            emo_results = []
+    applied_admin: dict = {}
+    if verdicts is not None:
+        verdicts, applied_admin = dubflow.apply_video_gender_decisions(video_id, speakers, verdicts, ledger)
+        if (cfg.get("tts_uncertain_policy") or "neutral_only") != "allow_any":
+            uncertain_idx = {i for i, sp in enumerate(speakers) if verdicts[sp].label not in ("male", "female")}
+    review_ids: list = []
+    waiting_idx: set = set()
+    _review_on = (cfg.get("admin_review") or "1") != "0" and (cfg.get("tts_uncertain_policy") or "neutral_only") != "allow_any"
+    if _review_on:
+        try:
+            import adminreview
+
+            def _cut_audio(a, b, out):
+                run(["ffmpeg", "-y", "-ss", f"{max(a, 0):.3f}", "-t", f"{max(b - a, 0.3):.3f}", "-i", mp3, "-ac", "1", "-ar", "16000", "-b:a", "64k", out])
+                return Path(out).exists()
+            _ov = {s_.idx for s_ in ledger.segs if s_.overlap}
+            for sp in sorted({speakers[i] for i in uncertain_idx} - set(applied_admin)):
+                picks = adminreview.pick_samples(sp, speakers, segments, _ov)
+                smp = adminreview.cut_samples(video_id, f"g_{sp}", picks, [t for _, _, t in segments], _cut_audio)
+                rid = adminreview.request_review("gender", voice_scope, video_id, int(episode or 0), sp, smp, job_id=job_id,
+                                                 meta={"lines": sum(1 for x in speakers if x == sp)})
+                review_ids.append(rid)
+                for s_ in ledger.dialogs():
+                    if s_.speaker == sp:
+                        s_.spk_status = s_.voice_status = "waiting_admin"
+                        waiting_idx.add(s_.idx)
+            for s_ in ledger.dialogs():
+                if s_.lang_status in ("uncertain_language", "unsupported_language"):
+                    smp = adminreview.cut_samples(video_id, f"l_{s_.idx}", [(s_.idx, s_.start, s_.end)], [t for _, _, t in segments], _cut_audio)
+                    review_ids.append(adminreview.request_review("language", voice_scope, video_id, int(episode or 0), "", smp, segment_id=s_.idx, job_id=job_id,
+                                                                 meta={"guess": s_.src_lang, "status": s_.lang_status}))
+            if job_id:
+                adminreview.attach_job(video_id, job_id)
+        except Exception:  # noqa: BLE001  (tekshiruv so'rovi yaratilmasa — jins uchun neytral siyosat, til uchun QA to'xtatadi; hech narsa taxmin qilinmaydi)
+            logging.warning("admin tekshiruvi so'rovi yaratilmadi", exc_info=True)
+    for s_ in ledger.dialogs():
+        if s_.idx in waiting_idx:
+            continue
+        lab = verdicts[s_.speaker].label if verdicts and s_.speaker in verdicts else legacy_genders[s_.idx]
+        if s_.spk_status != "admin":
+            s_.spk_status = "ok" if lab in ("male", "female") else "uncertain"
+        s_.voice_status = "ok" if lab in ("male", "female") else "neutral"
+
     # v6.11: 3-bosqich — video profili (audio sifati + spiker profillari + dialog konteksti). Personaj solishtirish va ovoz biriktirish SHUNDAN KEYIN.
     vprofile = None
     try:
@@ -1548,23 +1809,29 @@ def dub(
 
     if on_stage:
         on_stage("tts")
+    _t_tts = time.perf_counter()
     # 0. Yangi ko'p-provayderli TTSManager (VoiceLab/Gapi/ElevenLabs akkauntlari/Edge). Sozlanmagan yoki xato bo'lsa — eski yo'l.
     mp3s = None
+    # faqat HAL QILINGAN dialoglar sintez qilinadi: kutayotgan spiker / noaniq til / tarjimasiz / admin "o'tkazib yubor" qatorlari bo'sh matn bilan o'tkaziladi
+    _skip = set(waiting_idx) | {s_.idx for s_ in ledger.segs if s_.kind != "dialog" or s_.tr_status != "ok" or s_.admin_skip
+                                or s_.lang_status in ("uncertain_language", "unsupported_language") or s_.src_status != "ok"}
+    tts_texts = ["" if i in _skip else texts[i] for i in range(len(texts))]
     try:
         import tts_bridge
-        mp3s = tts_bridge.synthesize(texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
+        mp3s = tts_bridge.synthesize(tts_texts, genders, speakers, spk_hz, speech_durs=speech_durs, hints=hints,
                                      target=target, wd=wd, scope=voice_scope, timbres=timbres, embeds=embeds, episode=int(episode or 0), verdicts=verdicts,
-                                     vprofile=vprofile)
+                                     vprofile=vprofile, admin_applied=applied_admin, video_id=video_id,
+                                     **({"emotions": emo_results} if (emo_results and _emo_mode == "apply") else {}))
     except Exception:
         logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
         mp3s = None
     if mp3s is None:
         # 1. Agar ElevenLabs API kaliti bo'lsa — har bir personaj ovozini klonlab eleven_v3 da gapirtiramiz
         mp3s = asyncio.run(_elevenlabs_tts_all(
-            video, segments, texts, legacy_genders, speakers, spk_hz, hints, target, wd, v_start=media["v_start"],
+            video, segments, tts_texts, legacy_genders, speakers, spk_hz, hints, target, wd, v_start=media["v_start"],
         ))
         # 2. Qolgan/kalitsiz qatorlar uchun har bir personajga alohida pitch bilan Edge-TTS
-        missing = [i for i, p in enumerate(mp3s) if p is None]
+        missing = [i for i, p in enumerate(mp3s) if p is None and i not in _skip]
         if uncertain_idx and missing:       # v6.10: UNCERTAIN spiker uchun Edge (erkak/ayol) ovozi tanlanmaydi
             skipped = [i for i in missing if i in uncertain_idx]
             if skipped:
@@ -1574,7 +1841,7 @@ def dub(
             pitch_map = _speaker_pitch_map(speakers, legacy_genders, spk_hz)
             rate_offs = _speaker_rate_offsets(speakers, legacy_genders)
             fb_items = [
-                (texts[i], VOICES[target][legacy_genders[i]],
+                (tts_texts[i], VOICES[target][legacy_genders[i]],
                  _combine_rate(_adaptive_rate(texts[i], speech_durs[i]), rate_offs[speakers[i]]), pitch_map[speakers[i]])
                 for i in missing
             ]
@@ -1584,23 +1851,101 @@ def dub(
             for idx, p in zip(missing, fb_mp3s):
                 mp3s[idx] = p
 
+    # v6.12: har dialog uchun YAROQLI TTS klipi ta'minlanadi (yaroqlilik tekshiruvi -> backoff bilan qayta urinish -> bir spiker xatosi boshqalarni to'xtatmaydi -> zaxira)
+    mp3s = list(mp3s) if not hasattr(mp3s, "retry") else mp3s
+
+    def _fb(i, why):
+        sp = speakers[i]
+        lab = verdicts[sp].label if verdicts and sp in verdicts else legacy_genders[i]
+        if verdicts is not None and lab not in ("male", "female"):
+            if (cfg.get("tts_uncertain_policy") or "neutral_only") != "allow_any":
+                return None, "", "policy"                      # UNCERTAIN: boshqa spiker/jins ovozi MAJBURLANMAYDI
+            lab = legacy_genders[i]
+        voice = VOICES[target][lab]
+        d = wd / "fb2"
+        d.mkdir(exist_ok=True)
+        got = asyncio.run(_tts_all([(tts_texts[i], voice, _adaptive_rate(tts_texts[i], speech_durs[i]), "+0Hz")], d, target=target))
+        if got and got[0]:
+            dst = d / f"fb_{i}.mp3"
+            os.replace(str(got[0]), str(dst))
+            return dst, f"edge:{voice}", "ok"
+        return None, "", "edge_failed"
+    _rt = getattr(mp3s, "retry", None)
+    tts_stats = dubflow.recover_tts(ledger, mp3s, (lambda i, k: _rt(i, k)) if _rt else (lambda i, k: None), _fb,
+                                    max_retries=cfg.get_int("tts_line_retries", 2))
+    ledger.meta["tts"] = tts_stats
+    _T["tts"] = round(time.perf_counter() - _t_tts, 3)
+    logging.info("TTS qamrovi: %s", tts_stats)
+
     if on_stage:
         on_stage("mux")
+    ok_idx = [s_.idx for s_ in ledger.dialogs() if s_.tts_status == "ok"]
     with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as ex:
-        clips = list(ex.map(
-            lambda i: fit_clip(mp3s[i], speech_durs[i], max_slots[i], wd, i),
-            range(len(segments)),
-        ))
-
+        clips_d = dict(zip(ok_idx, ex.map(lambda i: fit_clip(mp3s[i], speech_durs[i], max_slots[i], wd, i), ok_idx)))
+    for i, pth in list(clips_d.items()):                           # moslashtirilgan klip ham yaroqli bo'lishi shart (jim/kesilgan/buzuq klip finalga kirmaydi)
+        ok_, why_, _st = mixer.validate_clip(pth)
+        if ok_:
+            ledger.segs[i].mix_status, ledger.segs[i].clip = "ok", str(pth)
+        else:
+            ledger.segs[i].mix_status, ledger.segs[i].tts_reason = "failed", "clip:" + why_
+            del clips_d[i]
     try:
         logging.info("klip moslashtirish: %s", fit_report())
     except Exception:  # noqa: BLE001
         pass
+
+    # v6.12: YAKUNIY QA (majburiy) — hamma segment hisobga olinmaguncha video TAYYOR emas; asl nutq HALI o'chirilmagan
+    qa = dialogue.final_qa(ledger, gate=(cfg.get("qa_gate") or "strict").lower(), source_tol_pct=float(cfg.get("qa_source_tol_pct") or 10))
+    dubflow.save_ledger(ledger, wd, video_id, qa)
+    dubflow.append_report(wd, qa.text())
+    logging.info(qa.text())
+    if review_ids and any(s_.final in ("waiting_admin", "uncertain_language") for s_ in ledger.dialogs()):
+        import adminreview
+        raise adminreview.WaitingAdminReview(review_ids, video_id, qa.text())
+    if not qa.ready:
+        import qc
+        raise qc.QualityFailure(qa.text())
+
     track = str(wd / "dub.wav")
-    build_track([s for s, _, _ in segments], clips, total_s, track)
+    _items = [{"idx": i, "start": segments[i][0], "path": str(p), "speaker": speakers[i]} for i, p in sorted(clips_d.items())]
+    _built = False
+    if (cfg.get("mixer_v2") or "1") != "0":
+        try:
+            _mr = mixer.build_track_v2(_items, total_s, track, SR)
+            ledger.meta["mix"] = {"clips": len(_mr), "max_delay": max([r.get("delay", 0) for r in _mr if r.get("ok")] or [0]),
+                                  "delayed_over_0.3s": sum(1 for r in _mr if r.get("ok") and r.get("delay", 0) > 0.3),
+                                  "overlaps": sum(1 for r in _mr if r.get("overlap")), "unreadable": sum(1 for r in _mr if not r.get("ok"))}
+            _built = True
+        except Exception:  # noqa: BLE001
+            logging.warning("mixer v2 ishlamadi — eski build_track", exc_info=True)
+    if not _built:
+        _order = sorted(clips_d)
+        build_track([segments[i][0] for i in _order], [clips_d[i] for i in _order], total_s, track)
+    _gate_win = dubflow.dub_windows(ledger) if (cfg.get("speech_gate") or "1") != "0" else []
+    _t_mx = time.perf_counter()
     mux(
         video, track, out_path, mode,
-        orig_audio=media["has_a"], v_start=media["v_start"],
-        has_stereo_side=has_stereo_side, side_ratio=side_ratio, wd=wd,
+        orig_audio=media["has_a"], v_start=media["v_start"], a_start=media["a_start"],
+        has_stereo_side=has_stereo_side, side_ratio=side_ratio, wd=wd, gate_windows=_gate_win, total_s=total_s,
     )
+    _T["mux"] = round(time.perf_counter() - _t_mx, 3)
+    _T["total"] = round(time.perf_counter() - _t_all, 3)
+    ledger.meta["timings"] = _T
+    # v6.17: YAKUNIY CHIQISH VALIDATSIYASI (ffprobe/ffmpeg): fayl, oqimlar, A/V <= 0.10 s, davomiylik asl bilan, asl audio EMAS, dublyaj oynalari
+    import finalcheck
+    import qc
+    _strict = (cfg.get("qa_gate") or "strict").lower() == "strict"
+    _sum = ledger.summary()
+    _fv = finalcheck.validate(video_src, out_path, windows=dubflow.dub_windows(ledger), summary=_sum, mode=mode)
+    ledger.meta["final_check"] = {"ok": _fv.ok, "problems": _fv.problems, "soft": _fv.soft, "metrics": _fv.metrics}
+    ledger.meta["verify"] = {"ok": _fv.ok and not _fv.soft, "av_diff": _fv.metrics.get("av_end_diff"), "problems": _fv.problems + _fv.soft,
+                             "empty_windows": _fv.metrics.get("empty_windows", [])}      # eski kalit (testlar/hisobotlar) — endi paket PTS bo'yicha, chegara 0.10 s
+    dubflow.save_ledger(ledger, wd, video_id, qa)
+    if not _fv.ok or (_fv.soft and _strict):
+        finalcheck.write_outcome(wd, "failed", out_path, _sum, _fv.problems + _fv.soft, _fv.metrics)
+        raise qc.QualityFailure("Yakuniy tekshiruv: " + _fv.text())
+    _partial = bool(_sum["undubbed_dialogs"]) or bool(_fv.soft)
+    finalcheck.write_outcome(wd, "partial" if _partial else "done", out_path, _sum, _fv.soft, _fv.metrics)
+    if _partial:
+        logging.warning("natija QISMAN (partial): %s dialogdan %s tasi dublyajsiz; %s", _sum["dialog_segments"], _sum["undubbed_dialogs"], _fv.soft)
     return out_path

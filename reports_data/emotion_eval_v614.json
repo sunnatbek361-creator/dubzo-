@@ -1,0 +1,286 @@
+{
+ "real_distribution": [
+  {
+   "file": "VID_20261213_154930_534.mp4",
+   "dur_s": 35.4,
+   "segments": 9,
+   "speakers": 5,
+   "emotion_counts": {
+    "neutral": 8,
+    "uncertain": 1
+   },
+   "uncertain_reasons": {
+    "audio:short_speech": 1
+   },
+   "baselines_usable": 1,
+   "seconds": 0.08,
+   "sec_per_segment": 0.009,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "2.mp4",
+   "dur_s": 77.1,
+   "segments": 15,
+   "speakers": 7,
+   "emotion_counts": {
+    "neutral": 12,
+    "sad": 2,
+    "fearful": 1
+   },
+   "uncertain_reasons": {},
+   "baselines_usable": 1,
+   "seconds": 0.13,
+   "sec_per_segment": 0.009,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "VID_20261213_154936_920.mp4",
+   "dur_s": 66.9,
+   "segments": 11,
+   "speakers": 7,
+   "emotion_counts": {
+    "neutral": 10,
+    "happy": 1
+   },
+   "uncertain_reasons": {},
+   "baselines_usable": 1,
+   "seconds": 0.08,
+   "sec_per_segment": 0.007,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "I_Rule_the_Wasteland_Harem.mp4",
+   "dur_s": 82.8,
+   "segments": 16,
+   "speakers": 4,
+   "emotion_counts": {
+    "neutral": 13,
+    "uncertain": 2,
+    "sad": 1
+   },
+   "uncertain_reasons": {
+    "audio:short_speech": 2
+   },
+   "baselines_usable": 1,
+   "seconds": 0.11,
+   "sec_per_segment": 0.007,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "3.mp4",
+   "dur_s": 133.5,
+   "segments": 16,
+   "speakers": 5,
+   "emotion_counts": {
+    "neutral": 14,
+    "uncertain": 2
+   },
+   "uncertain_reasons": {
+    "conflict:happy/fearful": 1,
+    "audio:short_speech": 1
+   },
+   "baselines_usable": 1,
+   "seconds": 0.18,
+   "sec_per_segment": 0.011,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  },
+  {
+   "file": "VID_20261213_154940_598.mp4",
+   "dur_s": 60.8,
+   "segments": 8,
+   "speakers": 3,
+   "emotion_counts": {
+    "neutral": 8
+   },
+   "uncertain_reasons": {},
+   "baselines_usable": 1,
+   "seconds": 0.06,
+   "sec_per_segment": 0.008,
+   "accuracy": "NOT VERIFIED (yorliq yo'q)"
+  }
+ ],
+ "real_speech_perturbation": [
+  {
+   "file": "VID_20261213_154930_534.mp4",
+   "segments_used": 8,
+   "tested_segments": 8,
+   "control_unmodified": {
+    "neutral": 6,
+    "sad": 1,
+    "uncertain": 1
+   },
+   "perturbed": {
+    "louder_+12dB": {
+     "uncertain": 6,
+     "neutral": 2
+    },
+    "quieter_-12dB": {
+     "neutral": 6,
+     "sad": 1,
+     "uncertain": 1
+    },
+    "pitch_+4st": {
+     "fearful": 4,
+     "uncertain": 2,
+     "neutral": 2
+    },
+    "pitch_-4st": {
+     "neutral": 6,
+     "uncertain": 2
+    },
+    "unvoiced_noise": {
+     "whispering": 7,
+     "uncertain": 1
+    }
+   }
+  },
+  {
+   "file": "2.mp4",
+   "segments_used": 14,
+   "tested_segments": 12,
+   "control_unmodified": {
+    "neutral": 10,
+    "sad": 1,
+    "fearful": 1
+   },
+   "perturbed": {
+    "louder_+12dB": {
+     "neutral": 7,
+     "shouting": 3,
+     "uncertain": 2
+    },
+    "quieter_-12dB": {
+     "neutral": 9,
+     "sad": 2,
+     "fearful": 1
+    },
+    "pitch_+4st": {
+     "neutral": 4,
+     "sad": 1,
+     "fearful": 3,
+     "uncertain": 2,
+     "angry": 1,
+     "happy": 1
+    },
+    "pitch_-4st": {
+     "neutral": 11,
+     "happy": 1
+    },
+    "unvoiced_noise": {
+     "whispering": 12
+    }
+   }
+  },
+  {
+   "file": "VID_20261213_154936_920.mp4",
+   "segments_used": 9,
+   "tested_segments": 9,
+   "control_unmodified": {
+    "neutral": 8,
+    "happy": 1
+   },
+   "perturbed": {
+    "louder_+12dB": {
+     "uncertain": 6,
+     "shouting": 1,
+     "neutral": 2
+    },
+    "quieter_-12dB": {
+     "neutral": 7,
+     "sad": 1,
+     "whispering": 1
+    },
+    "pitch_+4st": {
+     "fearful": 2,
+     "neutral": 6,
+     "uncertain": 1
+    },
+    "pitch_-4st": {
+     "neutral": 9
+    },
+    "unvoiced_noise": {
+     "whispering": 9
+    }
+   }
+  },
+  {
+   "file": "I_Rule_the_Wasteland_Harem.mp4",
+   "segments_used": 16,
+   "tested_segments": 12,
+   "control_unmodified": {
+    "neutral": 9,
+    "uncertain": 2,
+    "happy": 1
+   },
+   "perturbed": {
+    "louder_+12dB": {
+     "uncertain": 5,
+     "neutral": 4,
+     "angry": 1,
+     "shouting": 2
+    },
+    "quieter_-12dB": {
+     "neutral": 7,
+     "sad": 2,
+     "uncertain": 2,
+     "whispering": 1
+    },
+    "pitch_+4st": {
+     "neutral": 8,
+     "uncertain": 2,
+     "sad": 1,
+     "whispering": 1
+    },
+    "pitch_-4st": {
+     "neutral": 9,
+     "whispering": 2,
+     "happy": 1
+    },
+    "unvoiced_noise": {
+     "whispering": 10,
+     "uncertain": 2
+    }
+   }
+  },
+  {
+   "file": "3.mp4",
+   "segments_used": 15,
+   "tested_segments": 12,
+   "control_unmodified": {
+    "neutral": 11,
+    "happy": 1
+   },
+   "perturbed": {
+    "louder_+12dB": {
+     "neutral": 7,
+     "shouting": 4,
+     "uncertain": 1
+    },
+    "quieter_-12dB": {
+     "whispering": 1,
+     "neutral": 7,
+     "sad": 4
+    },
+    "pitch_+4st": {
+     "uncertain": 3,
+     "fearful": 2,
+     "neutral": 6,
+     "happy": 1
+    },
+    "pitch_-4st": {
+     "happy": 1,
+     "neutral": 10,
+     "fearful": 1
+    },
+    "unvoiced_noise": {
+     "whispering": 12
+    }
+   }
+  },
+  {
+   "file": "VID_20261213_154940_598.mp4",
+   "note": "segment kam"
+  }
+ ],
+ "note": "Yorliqli emotsional audio YO'Q: aniqlik O'LCHANMAGAN. (B) — haqiqiy nutqning fizik o'zgartirilgan nusxalari, HAQIQIY emotsiya emas."
+}

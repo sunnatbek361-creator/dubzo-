@@ -82,7 +82,7 @@ class Adapter:
     def translate(self, texts, target, slots, hints, budgets):       # -> [(matn, 'male'|'female'|None, spk|None)]
         raise NotImplementedError
 
-    def transcribe(self, path: str):                                   # -> [(start, end, text)]
+    def transcribe(self, path: str, language=None):                    # -> [(start, end, text)]; language: ixtiyoriy ISO kod
         raise NotImplementedError
 
     # --- tekshiruv ---
@@ -410,9 +410,12 @@ class GroqAdapter(Adapter):
         import cloud_dub
         return cloud_dub._groq_translate(texts, target, slots, hints=hints, budgets=budgets)     # noqa: SLF001
 
-    def transcribe(self, path):
+    def transcribe(self, path, language=None):
         import cloud_dub
-        return cloud_dub._groq_transcribe(path, cfg.get("groq_api_key") or cfg.secret("GROQ_API_KEY"))  # noqa: SLF001
+        key = cfg.get("groq_api_key") or cfg.secret("GROQ_API_KEY")
+        if language:                                  # eski imzo (path, key) saqlanadi: language faqat berilganda uzatiladi
+            return cloud_dub._groq_transcribe(path, key, language)  # noqa: SLF001
+        return cloud_dub._groq_transcribe(path, key)  # noqa: SLF001
 
     def test(self):
         why = self.configured()
@@ -440,10 +443,11 @@ class CloudflareAdapter(Adapter):
         cloud_dub._note_translator(f"Cloudflare Workers AI · {cfai.models()['llm']} (zaxira)")      # noqa: SLF001
         return res
 
-    def transcribe(self, path):
+    def transcribe(self, path, language=None):
         import cfai
         import cloud_dub
-        segs = cfai.transcribe(path, cloud_dub.probe_duration(path))
+        total = cloud_dub.probe_duration(path)
+        segs = cfai.transcribe(path, total, language) if language else cfai.transcribe(path, total)
         if not segs:
             raise ProviderError("other", "Cloudflare STT bo'sh natija qaytardi")
         return segs

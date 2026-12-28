@@ -1377,6 +1377,20 @@ async def jobs_cmd(m: Message, command: CommandObject):
     await m.answer(head + "\n" + "\n".join(lines) + "\n\n/jobpause /jobresume /jobcancel <id> /jobhold <id> /jobunhold <id> /jobretry <id> /jobprio <id> <1-9> /perf")
 
 
+@router.message(Command("dubqa"))
+async def dubqa_cmd(m: Message, command: CommandObject):
+    """v6.15: segment darajasidagi dublyaj xatolari. /dubqa — oxirgi hisobotlar; /dubqa <video_id> — tafsilot (bosqich+sabab). Qayta ishlash: /jobretry <id>"""
+    import dubflow
+    arg = (command.args or "").strip()
+    if not arg:
+        rows = dubflow.list_ledgers(10)
+        if not rows:
+            return await m.answer("Hisobot yo'q.")
+        return await m.answer("📑 Oxirgi dublyaj hisobotlari:\n" + "\n".join(
+            f"{'✅' if ok else '⚠️'} {vid} · dialog {d} · muammo {f}" for vid, _t, ok, d, f in rows) + "\n\n/dubqa <video_id> · qayta ishlash: /jobretry <id>")
+    await m.answer(dubflow.ledger_report(arg))
+
+
 @router.message(Command("jobpause"))
 async def jobpause_cmd(m: Message):
     await _jq().pause()

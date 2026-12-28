@@ -275,7 +275,12 @@ class TTSManager:
         groups: dict[tuple, list[ScriptLine]] = {}
         for l in lines:
             sp = speed_hint(l.text, l.duration, max_speed)
-            params = {**info.params, **l.params} if p.family == "edge" else {}
+            if p.family == "edge":
+                params = {**info.params, **{k: v for k, v in l.params.items() if not k.startswith("el_")}}
+            elif p.family == "elevenlabs":              # v6.14: faqat emotsiya siljishlari (el_*); voice_id/model o'zgarmaydi
+                params = {k: v for k, v in l.params.items() if k.startswith("el_")}
+            else:
+                params = {}
             groups.setdefault((l.text, round(sp, 2), tuple(sorted(params.items()))), []).append(l)
 
         async def one(key, ls):

@@ -33,12 +33,16 @@ def utterance(spk: dict, rng: np.random.Generator, dur: float = 2.0, noise_db: f
     # F0 konturi: sekin intonatsiya + jitter
     t = np.arange(n) / SR
     flat = bool(spk.get("flat"))        # v6.11: "AI-o'xshash" sintetik ovoz: deyarli tekis F0, jittersiz (HAQIQIY AI-TTS EMAS)
-    f0 = spk["f0"] * (1 + (0.01 if flat else 0.10) * np.sin(2 * np.pi * rng.uniform(0.4, 0.9) * t + rng.uniform(0, 6))) * (1 + (0.0 if flat else 0.004) * rng.standard_normal(n))
+    f0 = spk["f0"] * (1 + (0.01 if flat else float(spk.get('depth', 0.10))) * np.sin(2 * np.pi * rng.uniform(0.4, 0.9) * t + rng.uniform(0, 6))) * (1 + (0.0 if flat else 0.004) * rng.standard_normal(n))
+    if spk.get('tremor'):                 # v6.14 (sinov): F0 titrashi (yig'i/qo'rquv ishorasi)
+        f0 = f0 * (1 + float(spk['tremor']) * np.sin(2 * np.pi * 9.0 * t))
     ph = np.cumsum(f0 / SR)
     pulses = np.zeros(n)
     idx = np.where(np.diff(np.floor(ph)) > 0)[0]
     pulses[idx] = 1.0
     src = np.convolve(pulses, np.exp(-np.arange(40) / 8.0) * (1 - np.exp(-np.arange(40) / 1.5)), mode="same")
+    if spk.get('whisper'):                # v6.14 (sinov): ovozsiz (shovqin-qo'zg'atilgan) nutq
+        src = 0.6 * rng.standard_normal(n)
     src += spk["breath"] * rng.standard_normal(n)
     # unlilar ketma-ketligi (har ~0.18 s), formantlar yo'l masshtabiga ko'ra
     out = np.zeros(n)

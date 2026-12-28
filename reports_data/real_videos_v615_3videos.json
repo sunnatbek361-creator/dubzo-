@@ -1,0 +1,99 @@
+[
+ {
+  "file": "VID_20261225_092718_315.mp4",
+  "dur_s": 91.0,
+  "segments": 11,
+  "segments_rejected_by_quality": 9,
+  "reject_reasons": {
+   "low_snr": 2,
+   "overlap_suspected": 6,
+   "short_speech": 6,
+   "low_speech_ratio": 2
+  },
+  "clusters": 2,
+  "labels_uncertain": 9,
+  "cluster_status": [
+   "tentative",
+   "tentative"
+  ],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {
+   "0": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 2.7,
+    "reasons": [
+     "insufficient_clean_speech"
+    ]
+   },
+   "1": {
+    "label": "uncertain",
+    "mode": "abstain",
+    "calibrated": false,
+    "speech_s": 4.5,
+    "reasons": [
+     "f0_unstable"
+    ]
+   }
+  },
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.48,
+   "cluster": 0.0,
+   "gender": 0.16
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "VID_20261225_092659_187.mp4",
+  "dur_s": 60.8,
+  "segments": 6,
+  "segments_rejected_by_quality": 6,
+  "reject_reasons": {
+   "short_speech": 6,
+   "low_snr": 6,
+   "overlap_suspected": 6,
+   "low_speech_ratio": 3
+  },
+  "clusters": 0,
+  "labels_uncertain": 6,
+  "cluster_status": [],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {},
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.21,
+   "cluster": 0.0,
+   "gender": 0.0
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ },
+ {
+  "file": "VID_20261225_092628_641.mp4",
+  "dur_s": 30.9,
+  "segments": 1,
+  "segments_rejected_by_quality": 1,
+  "reject_reasons": {
+   "short_speech": 1,
+   "low_speech_ratio": 1,
+   "low_snr": 1,
+   "overlap_suspected": 1
+  },
+  "clusters": 0,
+  "labels_uncertain": 1,
+  "cluster_status": [],
+  "separation_reliable": false,
+  "backend": "mfcc_stat",
+  "cluster_verdicts": {},
+  "whole_video_verdict": "uncertain",
+  "timing_s": {
+   "segment_features": 0.09,
+   "cluster": 0.0,
+   "gender": 0.0
+  },
+  "accuracy": "NOT VERIFIED (yorliq yo'q)"
+ }
+]

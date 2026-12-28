@@ -1,7 +1,12 @@
 {
   "$schema": "https://schema.railpack.com",
   "deploy": {
-    "aptPackages": ["...", "ffmpeg"],
+    "aptPackages": [
+      "...",
+      "ffmpeg",
+      "tesseract-ocr",
+      "tesseract-ocr-eng"
+    ],
     "startCommand": "python main.py"
   }
 }

@@ -182,8 +182,44 @@ def _verify_output(scope, lines, infos, res, paths):
         log.warning("TTS tekshiruvi ishlamadi", exc_info=True)
 
 
-def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None, embeds=None, episode=0, verdicts=None, vprofile=None):
-    """Qatorlar bo'yicha audio yo'llari ro'yxati (None = ovoz yo'q) yoki None (eski yo'l ishlatilsin)."""
+class PathList(list):
+    """v6.12: audio yo'llari + bitta qatorni QAYTA sintez qilish (`retry(i, k)`): xarakter/ovoz rejasi qayta hal qilinmaydi (bir xil infos/alias)."""
+    retry = None
+
+
+def _admin_char_sync(scope, alias, infos, applied, video_id, episode):
+    """v6.13: (a) video darajasidagi admin jins qarori ANIQ (tasdiqlangan) personajga bog'lanadi (char_key yoziladi) — keyingi epizodda qo'llanishi uchun;
+    (b) UNCERTAIN spiker personaji aniq va unga admin qarori bor bo'lsa — qaror qo'llanadi. Boshqa personajga qo'llanmaydi (kalit aynan shu c<id>)."""
+    out = {"saved": [], "applied": []}
+    try:
+        import adminreview
+        import characters
+        for lab, key in (alias or {}).items():
+            if not (key and key[1:].isdigit()):
+                continue
+            row = characters.get(int(key[1:]))
+            confirmed = bool(row) and not row.get("speaker_uncertain")
+            if not confirmed:
+                continue
+            d = (applied or {}).get(lab)
+            if d and d.get("gender") in ("male", "female"):
+                db._x("UPDATE admin_decisions SET char_key=?, project_id=? WHERE id=? AND (char_key='' OR char_key IS NULL)", (key, scope, d["id"]), "rowcount")
+                out["saved"].append(key)
+            elif not d:
+                cd = adminreview.gender_for_char(scope, key)
+                info = infos.get(key)
+                if cd and cd["gender"] in ("male", "female") and info is not None and getattr(info, "verdict", "") not in ("male", "female"):
+                    info.gender, info.verdict = cd["gender"], cd["gender"]
+                    info.confidence = 1.0
+                    out["applied"].append((key, cd["gender"]))
+    except Exception as e:  # noqa: BLE001
+        log.warning("admin qarori personajga bog'lanmadi: %s", type(e).__name__)
+    return out
+
+
+def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None, embeds=None, episode=0, verdicts=None, vprofile=None,
+               admin_applied=None, video_id: str = "", emotions=None):
+    """Qatorlar bo'yicha audio yo'llari ro'yxati (None = ovoz yo'q; PathList, .retry bilan) yoki None (eski yo'l ishlatilsin)."""
     if not tts.engine_active(db):
         _write_report(wd, "🔊 Ovoz: eski TTS yo'li (ElevenLabs/Edge) — yangi provayderlar sozlanmagan yoki TTS_ENGINE=legacy")
         return None
@@ -204,6 +240,14 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
     infos = build_speaker_infos(speakers, genders, hints, speech_durs, timbres, verdicts)
     for sp, info in infos.items():
         info.params = {"pitch": pitch_map.get(sp, "+0Hz")}
+    if emotions:                  # v6.14: emotsiya faqat qator parametrlarini siljitadi (chegaralangan); voice_id/personaj tanlovi o'zgarmaydi
+        import emotion_tts
+        _mr, _mp = cloud_dub._int_setting("emotion_max_rate", emotion_tts.MAX_RATE_PCT), cloud_dub._int_setting("emotion_max_pitch", emotion_tts.MAX_PITCH_HZ)
+        for l in lines:
+            if l.index < len(emotions) and emotions[l.index] is not None:
+                ep = emotion_tts.line_params(emotions[l.index], l.params.get("rate", "+0%"), pitch_map.get(l.speaker, "+0Hz"), _mr, _mp)
+                if ep:
+                    l.params = {**l.params, **ep}
     alias = _character_aliases(scope, speakers, infos, spk_hz, timbres, embeds, speech_durs, episode, vprofile)      # yorliq -> doimiy personaj kaliti (c<id>)
     if alias:
         try:
@@ -220,8 +264,17 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
         infos = {alias.get(sp, sp): info for sp, info in infos.items()}
         _v611_voice_policy(scope, mgr, alias, infos)
 
+    _admin_char_sync(scope, alias, infos, admin_applied, video_id, episode)
     res = asyncio.run(mgr.synthesize_script(lines, infos, scope, Path(wd) / "tts", target))
-    paths = [None] * len(texts)
+    paths = PathList([None] * len(texts))
+
+    def _retry(i, k, _lines=lines, _infos=infos):
+        ln = next((x for x in _lines if x.index == i), None)
+        if ln is None:
+            return None
+        r2 = asyncio.run(mgr.synthesize_script([ln], _infos, scope, Path(wd) / f"tts_retry{k}", target))
+        return r2.paths[i] if i < len(r2.paths) else None
+    paths.retry = _retry
     for l in lines:
         if l.index < len(res.paths):
             paths[l.index] = res.paths[l.index]

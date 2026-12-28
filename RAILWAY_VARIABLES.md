@@ -47,3 +47,30 @@ Telegram 20 MB: botning o'z cheklovi yo'q; bulutli Bot API serveri >20 MB ni ber
 | `PROFILE_WORKERS` | `1` | Parallel audio tahlil ishchilari (yadro soni va bo'sh xotiraga ko'ra kamayadi; neyron embedding bo'lsa 1). 2 yadroda thread-parallel SEKINROQ o'lchandi, shuning uchun standart 1. |
 
 Admin buyruqlari: `/charwhy c<ID>` (qaror dalillari + 6 maydon), `/charsuggest <serial_id>` ("ehtimol bir xil" juftliklar), `/charmerge` (tasdiqlash; ovoz varianti saqlanadi), `/charlock c<ID>` (dub ovozni qulflash).
+
+## v6.12–v6.14 — yangi sozlamalar (Railway Variables yoki /set; hech biri maxfiy emas)
+
+| O'zgaruvchi | Standart | Ma'nosi |
+|---|---|---|
+| `QA_GATE` | `strict` | `strict` = barcha dialog hisobga olinmaguncha video "tayyor" emas; `warn` = TTS xatosi/siyosat bo'yicha dublyajsiz qolganlar bilan ham tayyor (hisobotda); hisobga olinmagan/admin kutayotgan/til noaniq qismlar `warn`da ham o'tmaydi |
+| `SPEECH_GATE` / `SPEECH_GATE_DB` | `1` / `-30` | Original nutqni faqat nutq oynalarida pasaytirish; musiqa/effekt qoladi |
+| `MIXER_V2` | `1` | Har klip o'z vaqt kodida (kumulyativ siljishsiz), overlap aralashtiriladi |
+| `STT_ROBUST` | `1` | STT qayta urinish + tushib qolgan nutq oraliqlarini qayta transkripsiya |
+| `TR_LLM_RETRIES` / `TR_RETRY_BACKOFF` | `3` / `0.5` | Tarjima LLM qayta urinishi va eksponensial kutish (s) |
+| `SRC_LANGS` | `auto` | Ruxsat etilgan manba tillar (`en,ru,ko`) yoki `auto` = barchasi |
+| `ADMIN_REVIEW` / `ADMIN_REVIEW_TIMEOUT_H` | `1` / `24` | UNCERTAIN jins/til admin tasdig'isiz ovozga o'tmaydi; admin javob bermasa (0 = cheksiz): jins → neytral ovoz, til → quality_review |
+| `EMOTION_MODE` | `detect` | `off` \| `detect` (faqat yozadi) \| `apply` (TTS parametrlariga qo'llaydi) |
+| `EMOTION_MAX_RATE` / `EMOTION_MAX_PITCH` | `12` / `8` | Emotsiya tufayli tezlik (%) va pitch (Hz) maksimal siljishi |
+| `STT_NORM` | `0` | v6.15: `1` = STT MP3 ga `dynaudnorm` (past ovoz). 3 real videoda daraja o'zgarishi ≈ −2…+1 dB; STT aniqligiga ta'siri o'lchanmagan — A/B sinovsiz yoqmang |
+
+## v6.16 — subtitr zaxirasi va tez tarjima (hech biri maxfiy emas)
+
+| O'zgaruvchi | Standart | Ma'nosi |
+|---|---|---|
+| `SUB_MODE` | `fallback` | `off` = o'chiq; `fallback` = ichki subtitr/OCR faqat STT bo'sh, qoplami past (<50 % nutq vaqti) yoki ishonchsiz bo'lsa; `fuse` = har doim ichki subtitr bilan birlashtiradi (ovoz va subtitr zid bo'lsa segment dublyaj qilinmaydi) |
+| `SUB_OCR` | `auto` | `auto` = ichki subtitr yo'q VA zaxira kerak bo'lsa videoga yozilgan subtitrni OCR (Tesseract) bilan o'qiydi; `off` = hech qachon |
+| `SUB_OCR_LANGS` | `eng` | Tesseract tillari (`eng`, `eng+rus`…); o'rnatilgan tillar ichidan |
+| `SUB_OCR_BUDGET_S` | `90` | OCR vaqt byudjeti (5–600 s); real videolarda 77–91 s videoga ≈25–37 s ketdi |
+| `QA_SOURCE_TOL_PCT` | `10` | Ovoz/subtitr zid yoki ishonchsiz segmentlar ulushi shundan oshmasa video to'xtatilmaydi (ular dublyajsiz, hisobotda); `0` = har biri to'xtatadi |
+| `TR_PARALLEL` | `3` | Bir vaqtda parallel tarjima chunklari (1–6; `1` = eski ketma-ket). Groq limiti (429) bo'lsa kamaytiring |
+Tesseract tizim paketi kerak (`tesseract-ocr` + til paketlari) va `opencv-python-headless`, `pytesseract` (requirements ga qarang). Ular yo'q bo'lsa OCR "mavjud emas" deb hisobotda ko'rsatiladi va STT/ichki subtitr yo'li ishlayveradi.

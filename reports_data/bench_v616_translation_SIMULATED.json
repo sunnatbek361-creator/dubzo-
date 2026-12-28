@@ -1,0 +1,37 @@
+{
+ "root": "/tmp/v4/dubzo",
+ "runs": [],
+ "translation_sim": {
+  "label": "SIMULATED (chunk kechikishi 0.50 s, real API EMAS)",
+  "seconds": {
+   "25_lines": {
+    "par1": 0.5,
+    "par2": 0.5,
+    "par3": 0.5,
+    "par4": 0.5,
+    "par6": 0.5
+   },
+   "100_lines": {
+    "par1": 2.0,
+    "par2": 1.0,
+    "par3": 1.0,
+    "par4": 0.5,
+    "par6": 0.5
+   },
+   "300_lines": {
+    "par1": 6.01,
+    "par2": 3.01,
+    "par3": 2.0,
+    "par4": 1.5,
+    "par6": 1.0
+   },
+   "600_lines": {
+    "par1": 12.02,
+    "par2": 6.01,
+    "par3": 4.01,
+    "par4": 3.01,
+    "par6": 2.0
+   }
+  }
+ }
+}

@@ -79,7 +79,7 @@ class JobQueue:
         Job DARHOL bazaga yoziladi (qabul qilindi); bajarilishi worker bo'sh bo'lganda boshlanadi."""
         _init()
         key = job_key(job)
-        dup = db._x("SELECT id FROM dub_jobs WHERE jkey=? AND status IN ('queued','held','running')", (key,), "one")
+        dup = db._x("SELECT id FROM dub_jobs WHERE jkey=? AND status IN ('queued','held','running','waiting_admin_review')", (key,), "one")
         if dup:
             logging.info("job dublikat, qo'shilmadi: %s (id=%s)", key, dup["id"])
             return int(dup["id"])
@@ -135,7 +135,7 @@ class JobQueue:
             db._x("UPDATE dub_jobs SET stage=? WHERE id=?", (stage[:30], jid), "rowcount")
 
     # ---- yakun ----
-    async def finish(self, job, ok: bool, err: str = "", stages: dict | None = None):
+    async def finish(self, job, ok: bool, err: str = "", stages: dict | None = None, outcome: str = "done"):
         _init()
         jid = getattr(job, "jid", 0)
         if not jid:
@@ -146,9 +146,15 @@ class JobQueue:
         now = int(time.time())
         st = json.dumps(stages or {})
         if ok:
-            db._x("UPDATE dub_jobs SET status='done', error='', stages=?, stage='done', finished=? WHERE id=?", (st, now, jid), "rowcount")
+            # v6.17: QISMAN natija 'done' emas — alohida 'partial' holati (to'liq tayyor deb ko'rsatilmaydi)
+            db._x("UPDATE dub_jobs SET status=?, error=?, stages=?, stage='done', finished=? WHERE id=?",
+                  ("partial" if outcome == "partial" else "done", (err or "")[:300] if outcome == "partial" else "", st, now, jid), "rowcount")
             self._jobs.pop(jid, None)
             self._drop_source(job)
+            return
+        if err and "WaitingAdminReview" in err and row["status"] == "running":
+            # v6.13: noaniq jins/til admin tasdig'ini kutmoqda — xato emas, qayta urinish hisoblanmaydi; manba saqlanadi; qaror kelgach release() navbatga qaytaradi
+            db._x("UPDATE dub_jobs SET status='waiting_admin_review', error=?, stages=?, attempts=0 WHERE id=?", (err[:300], st, jid), "rowcount")
             return
         retries = cfg.get_int("dub_retries", 2)
         if err and row["status"] == "running" and row["attempts"] <= retries:
@@ -172,6 +178,23 @@ class JobQueue:
                 os.unlink(lp)
             except OSError:
                 pass
+
+    async def release(self, jid: int) -> str:
+        """v6.13: admin qarori(lar)i kelgach WAITING_ADMIN_REVIEW job'ni navbatga qaytaradi (STT/tarjima checkpointdan tiklanadi)."""
+        _init()
+        row = db._x("SELECT * FROM dub_jobs WHERE id=?", (int(jid),), "one")
+        if not row or row["status"] != "waiting_admin_review":
+            return "job admin tekshiruvini kutmayapti"
+        job = self._jobs.get(jid) or self._rebuild(row)
+        lp = getattr(job, "local_path", "") if job else ""
+        if job is None or (not job.file_id and not (lp and os.path.exists(lp))):
+            db._x("UPDATE dub_jobs SET status='failed', error=?, finished=? WHERE id=?", ("manba fayli yo'q — qismni qaytadan yuboring", int(time.time()), jid), "rowcount")
+            return "manba fayli yo'q"
+        db._x("UPDATE dub_jobs SET status='queued', error='', attempts=0, finished=0 WHERE id=?", (int(jid),), "rowcount")
+        job.jid = jid
+        self._jobs[jid] = job
+        await self._requeue(jid, row["priority"])
+        return "navbatga qaytarildi"
 
     async def _requeue(self, jid: int, priority: int):
         async with self._cond():

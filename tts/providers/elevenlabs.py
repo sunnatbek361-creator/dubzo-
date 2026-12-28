@@ -18,6 +18,14 @@ from .base import TTSProvider
 BASE = "https://api.elevenlabs.io/v1"
 
 
+def _eleven_settings(params, is_v3):
+    """v6.14: emotsiya siljishi (el_*_d) bo'lmasa — avvalgi standart sozlamalar AYNAN saqlanadi."""
+    if not params or not (params.get('el_stability_d') or params.get('el_style_d')):
+        return {"stability": 0.5 if is_v3 else 0.45, "similarity_boost": 0.8, "style": 0.2, "use_speaker_boost": True}
+    import emotion_tts
+    return emotion_tts.eleven_settings(params, is_v3)
+
+
 class ElevenLabsProvider(TTSProvider):
     family = "elevenlabs"
     languages = {"uz", "ru", "en"}
@@ -83,8 +91,7 @@ class ElevenLabsProvider(TTSProvider):
         payload = {
             "text": text,
             "model_id": self.model_id,
-            "voice_settings": {"stability": 0.5 if is_v3 else 0.45, "similarity_boost": 0.8,
-                               "style": 0.2, "use_speaker_boost": True},
+            "voice_settings": _eleven_settings(req.params, is_v3),
         }
         if is_v3 or req.language != "uz":
             payload["language_code"] = req.language
