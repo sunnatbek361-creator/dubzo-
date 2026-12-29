@@ -20,6 +20,7 @@ GROUPS = [  # (nom, fayl regex) — tartib bo'yicha: fayl birinchi mos kelgan gu
     ("g11_pipeline_v617", r"test_v617_\w+\.py"),
     ("g12_fix_v618", r"test_v618_\w+\.py"),
     ("g13_speed_v619", r"test_v619_\w+\.py"),
+    ("g14_v620", r"test_v620\.py"),
 ]
 
 

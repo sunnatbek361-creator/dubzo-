@@ -86,12 +86,18 @@ def validate_clip(path, min_dur: float = 0.15, min_rms_db: float = -55.0, max_cl
     return True, "", st
 
 
+CROSS_OVERLAP_S = 0.30      # v6.20: turli spikerlar klipi shundan ko'p ustma-ust tushsa (asl videoda ustma-ust gaplashuv bo'lmasa) navbatma-navbat qo'yiladi
+SELF_FADE = 0.04            # v6.20: bir ovoz o'ziga ustma-ust tushmasligi uchun oldingi klip oxiri shu silliq so'ndirish bilan kesiladi
+
+
 def build_track_v2(items: list[dict], total_s: float, out: str, sr: int, max_delay: float = MAX_DELAY) -> list[dict]:
-    """items: [{idx, start, path, speaker}] -> out WAV. Qaytaradi har klip hisobotini (joylashgan vaqt, kechikish, overlap, RMS)."""
+    """items: [{idx, start, path, speaker, src_overlap?}] -> out WAV. Qaytaradi har klip hisobotini (joylashgan vaqt, kechikish, overlap, RMS).
+    v6.20: (1) bir spiker klipi hech qachon o'ziga ustma-ust tushmaydi (kechiktiriladi, kerak bo'lsa oldingisining OXIRI silliq kesiladi);
+    (2) turli spikerlar klipi asl videoda ustma-ust gaplashuv (src_overlap) bo'lmasa 0.30 s dan ko'p qoplanmaydi — ikki ovoz "bir-birining ustiga yozilmaydi"."""
     n_total = int(round((total_s + 0.1) * sr))
-    buf = np.zeros(n_total + sr * 5, dtype=np.float32)
-    report, last_end = [], {}
-    placed: list[tuple[int, int, str]] = []
+    plc: list[dict] = []                                                 # birinchi o'tish: joylashuv
+    report: list[dict] = []
+    last_end: dict[str, int] = {}
     for it in sorted(items, key=lambda d: (d["start"], d.get("idx", 0))):
         try:
             x, fsr = read_wav(it["path"])
@@ -105,17 +111,39 @@ def build_track_v2(items: list[dict], total_s: float, out: str, sr: int, max_del
         st = want
         if sp in last_end and last_end[sp] > want:                       # bir spiker o'ziga ustma-ust tushmasin (cheklangan surish)
             st = min(last_end[sp], want + int(max_delay * sr))
-        delay = (st - want) / sr
-        end = st + len(x)
+        if not it.get("src_overlap"):                                    # turli spikerlar: haqiqiy ustma-ust gaplashuv bo'lmasa navbat bilan
+            for q in plc:
+                if q["sp"] != sp and q["st"] < st + len(x) and st < q["end"] - int(CROSS_OVERLAP_S * sr):
+                    st = min(max(st, q["end"] - int(CROSS_OVERLAP_S * sr)), want + int(max_delay * sr))
+        plc.append({"it": it, "x": x, "sp": sp, "want": want, "st": st, "end": st + len(x)})
+        last_end[sp] = max(last_end.get(sp, 0), st + len(x))
+    # ikkinchi o'tish: hali ham o'ziga ustma-ust tushgan bir xil spiker klipi — oldingisining oxirini silliq kesamiz
+    by_sp: dict[str, list[dict]] = {}
+    for q in plc:
+        by_sp.setdefault(q["sp"], []).append(q)
+    for lst in by_sp.values():
+        lst.sort(key=lambda q: q["st"])
+        for a, b in zip(lst, lst[1:]):
+            if a["end"] > b["st"]:
+                keep = max(b["st"] - a["st"], int(0.12 * sr))
+                f = min(int(SELF_FADE * sr), keep)
+                a["x"] = a["x"][:keep].copy()
+                if f > 1:
+                    a["x"][-f:] *= np.linspace(1.0, 0.0, f, dtype=np.float32)
+                a["end"] = a["st"] + len(a["x"])
+                a["trimmed"] = True
+    buf = np.zeros(n_total + sr * 5, dtype=np.float32)
+    placed: list[tuple[int, int, str]] = []
+    for q in sorted(plc, key=lambda q: (q["st"], q["it"].get("idx", 0))):
+        st, end, x, sp = q["st"], q["end"], q["x"], q["sp"]
         if end > len(buf):
             buf = np.concatenate([buf, np.zeros(end - len(buf) + sr, dtype=np.float32)])
         ov = any(a < end and st < b and s2 != sp for a, b, s2 in placed)
         g = 0.85 if ov else 1.0                                          # boshqa spiker bilan overlapda biroz pasaytiriladi (yig'indi sig'ishi uchun)
         buf[st:end] += x * g
         placed.append((st, end, sp))
-        last_end[sp] = max(last_end.get(sp, 0), end)
-        report.append({"idx": it.get("idx"), "ok": True, "start": round(st / sr, 3), "want": round(want / sr, 3), "delay": round(delay, 3),
-                       "end": round(end / sr, 3), "overlap": ov, **clip_stats(x, sr)})
+        report.append({"idx": q["it"].get("idx"), "ok": True, "start": round(st / sr, 3), "want": round(q["want"] / sr, 3), "delay": round((st - q["want"]) / sr, 3),
+                       "end": round(end / sr, 3), "overlap": ov, "trimmed": bool(q.get("trimmed")), **clip_stats(x, sr)})
     buf = buf[:max(n_total, int(max((r.get("end", 0) for r in report if r.get("ok")), default=0) * sr) + 1)]
     pk = float(np.abs(buf).max()) if buf.size else 0.0
     if pk > 0.97:                                                         # yumshoq limiter: kesilish (clipping) o'rniga
@@ -235,7 +263,7 @@ def verify_output(final_video: str, windows: list[tuple[float, float]], runner=N
     try:
         x = decode_mono(final_video, runner=runner)
         for a_, b_ in windows:
-            if band_rms_db(x, a_, b_) < min_db:
+            if band_rms_db(x, a_, max(b_, a_ + 0.6)) < min_db:
                 out["empty_windows"].append((round(a_, 2), round(b_, 2)))
     except Exception as e:  # noqa: BLE001
         out["problems"].append("decode:" + type(e).__name__)

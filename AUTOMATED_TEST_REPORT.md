@@ -62,3 +62,9 @@ Yangi guruh g11_pipeline_v617 (`tests/test_v617_pipeline.py`, 32 test: dublyaj m
 - O'zgarish: Flash-first, vaqt byudjeti (`gemini_deadline_s` 150, `gemini_timeout_s` 60), oxirgi ishlagan model birinchi / yaroqsiz model 10 daqiqa o'tkaziladi, 1 bo'lakli videoda brief o'tkaziladi (serialda qoladi), jins tekshiruvi tarjima bilan parallel (`gender_parallel`), STT bo'laklari parallel (`stt_workers` 4), `perf.py` (log `PERF ...` va `<workdir>/perf.json`).
 - Benchmark (SIMULATED API kechikishi: STT 5 s, tarjima 8 s, jins 6 s; real fayllar, haqiqiy ffmpeg): scripts/bench_v619.py. Retry-storm modeli: 15 chaqiruv/15 s -> 5 chaqiruv/5 s (byudjet 5 s).
 - yt-dlp: `ytdl.py` + `/ytdub <havola> [own] [only]`; huquq darvozasi (Creative Commons yoki admin `own`); real YouTube/yt-dlp bilan TEKSHIRILMAGAN.
+
+## v6.20 — bo'sh oyna xatosi, ustma-ust ovoz, ovoz avatari, jins kutishi
+
+SINTETIK testlar (`tests/test_v620.py`, 12 ta): sinus klip bilan `mixer.build_track_v2` (bir spiker o'ziga ustma-ust tushmaydi, kesim silliq/klik yo'q, turli spikerlar navbat bilan, asl ustma-ust gaplashuvda saqlanadi, kechikish MAX_DELAY bilan cheklangan, clipping yo'q), yakuniy tekshiruv minimal oyna/tolerantlik konstantalari, QualityFailure qayta urinilmasligi, `voice_avatar_scope` (default/off/custom), Gemini jins circuit breaker holati.
+HAQIQIY TTS/STT/ovoz sifati bu testlarda O'LCHANMAGAN. Foydalanuvchining aynan o'sha videosida yakuniy tekshiruv NOT VERIFIED (fayl sandboxda yo'q); sabab gipotezasi: juda qisqa/nol uzunlikdagi dialog oynalari.
+Yangi sozlamalar: `voice_avatar_scope` (default `avatar:default`, `off` = o'chirish), `gemini_gender_cooldown_s` (600).

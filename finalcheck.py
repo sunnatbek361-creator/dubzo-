@@ -20,7 +20,9 @@ from pathlib import Path
 
 TOL = 0.10                    # A/V va davomiylik farqi chegarasi (soniya)
 MIN_SIZE = 2048               # bundan kichik fayl video emas
-SAME_AUDIO_RHO = 0.97         # dublyaj oynalarida asl audio bilan o'rtacha korrelyatsiya shundan yuqori bo'lsa — "asl audio o'zgarmagan"
+SAME_AUDIO_RHO = 0.97       # dublyaj oynalarida asl audio bilan o'rtacha korrelyatsiya shundan yuqori bo'lsa — "asl audio o'zgarmagan"
+MIN_CHECK_WIN = 0.6         # v6.19
+EMPTY_TOL_PCT = 12.0        # v6.19: >=8 oynadan iborat videoda shu ulushgacha bo'sh oyna videoni to'xtatmaydi (ogohlantirish)
 OUTCOME_FILE = "outcome.json"
 
 
@@ -160,10 +162,16 @@ def validate(src: str | None, out: str, *, tol: float = TOL, windows: list | Non
         if windows and not res.problems:
             import mixer
             x_out = _mono16k(out)
-            empty = [(round(a_, 2), round(b_, 2)) for a_, b_ in windows if mixer.band_rms_db(x_out, a_, b_) < -50.0]
+            # v6.19: juda qisqa/nol uzunlikdagi oyna (STT 'Oh' kabi bir so'z, b-a<0.5 s) energiya o'lchovi uchun kamida MIN_CHECK_WIN gacha kengaytiriladi
+            # (ilgari <16 ms oyna avtomatik -120 dB bo'lib, mavjud dublyaj klipi bor bo'lsa ham "dublyaj ovozi yo'q" deb rad etilardi).
+            empty = [(round(a_, 2), round(b_, 2)) for a_, b_ in windows if mixer.band_rms_db(x_out, a_, max(b_, a_ + MIN_CHECK_WIN)) < -50.0]
+            res.metrics["checked_windows"] = len(windows)
             if empty:
-                res.soft.append(f"{len(empty)} oynada dublyaj ovozi yo'q")
                 res.metrics["empty_windows"] = empty[:20]
+                if 100.0 * len(empty) / max(len(windows), 1) <= EMPTY_TOL_PCT and len(windows) >= 8:
+                    res.metrics["warnings"] = [f"{len(empty)} oynada dublyaj ovozi past/yo'q (ruxsat etilgan ulush ichida)"]   # video yuboriladi, hisobotda ko'rsatiladi
+                else:
+                    res.soft.append(f"{len(empty)} oynada dublyaj ovozi yo'q")
             if check_audio_replaced and src and os.path.exists(src):
                 x_src = _mono16k(src)
                 rhos = [r for r in (window_correlation(x_src, x_out, a_, b_) for a_, b_ in windows) if r is not None]

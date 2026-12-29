@@ -42,3 +42,6 @@ Settings → Networking → **Generate Domain**. `RAILWAY_PUBLIC_DOMAIN` avtomat
 
 ## Muhim: papka tuzilishi (v6.18)
 Railway repo ILDIZIDAN quradi (Root Directory sozlanmagan). `dubzo/` ichki papka bo'lib qolsa, ildizdagi eski kod ishlaydi. Arxiv tarkibini repo ILDIZIGA ochib, eski `dubzo/` papkasini o'chiring. Tekshiruv: Railway logida `DUBZO v6.18 ishga tushdi`.
+
+### v6.20
+Zip ichidagi fayllarni repo ILDIZIGA chiqaring. Startup logida `DUBZO v6.20 ishga tushdi` ko'rinishi shart. Ovoz avatari: bitta videolar uchun spiker->ovoz bog'lamasi `avatar:default` doirasida saqlanadi (`/set voice_avatar_scope off` bilan o'chadi). Gemini jins chaqiruvi xato bersa 10 daqiqa o'tkazib yuboriladi (`gemini_gender_cooldown_s`).

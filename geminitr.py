@@ -76,8 +76,10 @@ BAD_TTL = 600.0
 
 def reset_state():
     """Testlar uchun: model xotirasini tozalash."""
+    global _GENDER_DOWN_UNTIL
     _GOOD.clear()
     _BAD.clear()
+    _GENDER_DOWN_UNTIL = 0.0
 
 
 class Budget:
@@ -581,26 +583,30 @@ def voice_gender_run(clips: dict[str, list[bytes]], *, env_get: Callable[[str], 
     return asyncio.run(go())
 
 
-async def classify_clips(client: "GeminiClient", clips: dict[str, bytes], batch: int = 20) -> dict[str, tuple[str, float]]:
-    """Har bir qisqa bo'lak (alohida yorliq) uchun ovoz toifasi. Bir qism so'rov xato bersa, olingan natijalar qoladi."""
+async def classify_clips(client: "GeminiClient", clips: dict[str, bytes], batch: int = 8) -> dict[str, tuple[str, float]]:
+    """Har bir qisqa bo'lak (alohida yorliq) uchun ovoz toifasi. v6.19: kichik paketlar PARALLEL (ilgari 20 ta audio bitta so'rovda, 45 s timeout);
+    bir paket xato bersa, olingan natijalar qoladi."""
     import base64
     labels = list(clips)
     out: dict[str, tuple[str, float]] = {}
-    first_err: Exception | None = None
-    for i in range(0, len(labels), batch):
-        part = labels[i:i + batch]
+    errs: list[Exception] = []
+
+    async def one(part: list[str]):
         parts: list[dict] = [{"text": "Classify each clip below."}]
         for lab in part:
             parts.append({"text": f"Clip {lab}:"})
             parts.append({"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(clips[lab]).decode()}})
         try:
             out.update(parse_voice_verdicts(await client.generate_json(CLIP_SYSTEM, "", 0.0, parts=parts), part))
-        except Exception as e:           # kvota/tarmoq: qolgan bo'laklarni urinmaymiz, borini qaytaramiz
-            first_err = first_err or e
-            break
-    if not out and first_err:
-        raise first_err
+        except Exception as e:           # kvota/tarmoq: boshqa paketlar davom etadi
+            errs.append(e)
+    await asyncio.gather(*(one(labels[i:i + batch]) for i in range(0, len(labels), batch)))
+    if not out and errs:
+        raise errs[0]
     return out
+
+
+_GENDER_DOWN_UNTIL = 0.0            # v6.19: "circuit breaker" — Gemini audio tekshiruvi yiqilsa, keyingi ishlar bu vaqtgacha uni KUTMAYDI
 
 
 def segment_gender_run(clips: dict[str, bytes], *, env_get: Callable[[str], str], transport=None,
@@ -610,7 +616,11 @@ def segment_gender_run(clips: dict[str, bytes], *, env_get: Callable[[str], str]
     import os
     get = secret_get or (lambda n: os.environ.get(n, ""))
     k1 = Secret(get("GEMINI_API_KEY_1"))
+    global _GENDER_DOWN_UNTIL
     if not k1 or not clips:
+        return {}
+    if time.monotonic() < _GENDER_DOWN_UNTIL:
+        log.info("Gemini jins tekshiruvi o'tkazildi: yaqinda yiqilgan (%.0f s ichida qayta urinmaydi)", _GENDER_DOWN_UNTIL - time.monotonic())
         return {}
     models = [m.strip() for m in (env_get("gemini_voice_models") or "").replace(";", ",").split(",") if m.strip()] \
         or list(DEFAULT_VOICE_MODELS)
@@ -618,8 +628,12 @@ def segment_gender_run(clips: dict[str, bytes], *, env_get: Callable[[str], str]
     async def go():
         tr = transport or AiohttpTransport()
         try:
-            return await classify_clips(GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=_f(env_get("gemini_voice_timeout_s"), 45.0),
-                                                     budget=Budget(_f(env_get("gemini_voice_deadline_s"), 60.0)), kind="gender"), clips)
+            return await classify_clips(GeminiClient(k1, models, tr, gate=_gate_for(k1, env_get), timeout=_f(env_get("gemini_voice_timeout_s"), 25.0),
+                                                     budget=Budget(_f(env_get("gemini_voice_deadline_s"), 30.0)), kind="gender"), clips)
         finally:
             await tr.aclose()
-    return asyncio.run(go())
+    try:
+        return asyncio.run(go())
+    except Exception:
+        _GENDER_DOWN_UNTIL = time.monotonic() + _f(env_get("gemini_gender_cooldown_s"), 600.0)
+        raise

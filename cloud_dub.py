@@ -1379,7 +1379,7 @@ def _demucs_stem(video: str, wd: Path) -> str | None:
     return None
 
 
-def _segment_clips(video: str, segments, speakers, per_speaker: int = 12, cap: int = 100, max_len: float = 6.0) -> dict[str, bytes]:
+def _segment_clips(video: str, segments, speakers, per_speaker: int = 5, cap: int = 24, max_len: float = 4.0) -> dict[str, bytes]:
     """Gemini audio tekshiruvi uchun bo'laklar: har personajdan eng uzun `per_speaker` ta, qolgan joy umumiy eng uzunlar bilan
     to'ladi (jami `cap` tagacha). Kalit — bo'lak indeksi (satr). 16 kHz mono WAV."""
     cand = [(i, st, min(en - st, max_len)) for i, ((st, en, _), spk) in enumerate(zip(segments, speakers)) if spk and en - st >= 0.9]
@@ -1940,7 +1940,7 @@ def _dub_impl(
         raise qc.QualityFailure(qa.text())
 
     track = str(wd / "dub.wav")
-    _items = [{"idx": i, "start": segments[i][0], "path": str(p), "speaker": speakers[i]} for i, p in sorted(clips_d.items())]
+    _items = [{"idx": i, "start": segments[i][0], "path": str(p), "speaker": speakers[i], "src_overlap": bool(ledger.segs[i].overlap)} for i, p in sorted(clips_d.items())]
     _built = False
     if (cfg.get("mixer_v2") or "1") != "0":
         try:

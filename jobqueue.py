@@ -157,7 +157,7 @@ class JobQueue:
             db._x("UPDATE dub_jobs SET status='waiting_admin_review', error=?, stages=?, attempts=0 WHERE id=?", (err[:300], st, jid), "rowcount")
             return
         retries = cfg.get_int("dub_retries", 2)
-        if err and row["status"] == "running" and row["attempts"] <= retries:
+        if err and row["status"] == "running" and row["attempts"] <= retries and not ("QualityFailure" in err and "Yakuniy tekshiruv" in err):      # v6.20: yakuniy tekshiruv xatosi deterministik (keshdan qayta ishlanadi) — bekor 3x qayta urinmaydi; TTS xatosi esa vaqtincha bo'lishi mumkin — qayta uriniladi
             delay = 20 * row["attempts"]
             db._x("UPDATE dub_jobs SET status='queued', error=?, stages=? WHERE id=?", (err[:300], st, jid), "rowcount")
             logging.warning("job %s qayta uriniladi (%s/%s) %ss dan keyin: %s", jid, row["attempts"], retries + 1, delay, err[:120])

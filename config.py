@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-VERSION = "6.19"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
+VERSION = "6.20"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
 
 
 def _load_env():
@@ -63,6 +63,8 @@ DEFAULTS = {
     "src_langs": "auto",              # v6.13: ruxsat etilgan manba tillar (vergul bilan, masalan en,ru,ko) yoki auto = barchasi
     "profile_cache": "1",             # v6.11: audio profil keshi (takroriy tahlil yo'q)
     "profile_workers": "1",           # v6.11: parallel audio tahlil ishchilari. Standart 1: 2 yadroli o'lchovda (PERFORMANCE_REPORT_V6_11) thread-parallel SEKINROQ chiqdi; yadro ko'p mashinada sinab oshiring
+    "voice_avatar_scope": "avatar:default",  # v6.20: serialga kirmagan videolar uchun ham ovoz avatari (spiker->ovoz bog'lamasi) saqlanadi; off = o'chirish
+    "gemini_gender_cooldown_s": "600",
     "tts_verify": "1",           # 1 = TTS chiqishini tekshirish (F0/tembr/iz bo'yicha oldingi ovoz bilan solishtirish; faqat ogohlantiradi)
     "tr_qa": "1",                # 1 = v6.9 tarjima QA (tushib qolgan/takror/tarjima qilinmagan satrlarni bir marta qayta tarjima qilish)
     "clip_norm": "1",            # 1 = v6.9 har TTS klipining nutq balandligini bir xillashtirish (-21 dBFS)
@@ -76,7 +78,7 @@ DEFAULTS = {
     "video_delivery": "app",      # app = oddiy foydalanuvchiga video FAQAT Mini App'da; both = chatga ham yuboriladi (admin doim ikkalasini oladi)
     "dub_workers": "3",                  # bir vaqtda nechta video ishlanadi (1-8)
     "translator_order": "gemini,groq,cloudflare", "cloudflare_enabled": "1", "stage_checkpoints": "1", "global_daily_cap": "50", "daily_cap_admin_exempt": "1", "dyn_concurrency": "1", "min_free_mb": "600", "cloudflare_stt_chunk": "60", "stt_order": "groq,cloudflare", "bg_level": "0.6", "gemini_gender": "1", "bg_method": "keep",   # LLM tarjimon tartibi
-    "gemini_models": "gemini-flash-latest,gemini-2.5-flash,gemini-3.5-flash,gemini-pro-latest,gemini-2.5-pro", "gemini_review": "1", "gemini_max_concurrency": "3", "gemini_deadline_s": "150", "gemini_timeout_s": "60", "gemini_voice_deadline_s": "60", "gemini_voice_timeout_s": "45", "gender_parallel": "1", "yt_enabled": "1", "stt_workers": "4",
+    "gemini_models": "gemini-flash-latest,gemini-2.5-flash,gemini-3.5-flash,gemini-pro-latest,gemini-2.5-pro", "gemini_review": "1", "gemini_max_concurrency": "3", "gemini_deadline_s": "150", "gemini_timeout_s": "60", "gemini_voice_deadline_s": "30", "gemini_voice_timeout_s": "25", "gender_parallel": "1", "yt_enabled": "1", "stt_workers": "4",
     "ad_slots": "[]",             # reklama joylari (JSON) — Mini App > Admin > Reklama
 }
 # admin /set orqali o'zgartira oladigan kalitlar (BOT_TOKEN hech qachon)
@@ -87,7 +89,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review", "gemini_deadline_s", "gemini_timeout_s", "gemini_brief_min_lines", "gemini_voice_deadline_s", "gemini_voice_timeout_s", "gender_parallel", "yt_enabled", "stt_workers",
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "voice_avatar_scope", "gemini_gender_cooldown_s", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review", "gemini_deadline_s", "gemini_timeout_s", "gemini_brief_min_lines", "gemini_voice_deadline_s", "gemini_voice_timeout_s", "gender_parallel", "yt_enabled", "stt_workers",
             "stt_order", "stage_checkpoints", "global_daily_cap", "daily_cap_admin_exempt", "dyn_concurrency", "min_free_mb", "cloudflare_enabled", "cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model", "cloudflare_stt_chunk"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 

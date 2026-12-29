@@ -217,6 +217,19 @@ def _admin_char_sync(scope, alias, infos, applied, video_id, episode):
     return out
 
 
+def voice_bind_scope(scope: str) -> str:
+    """v6.20: serial (series:N) bo'lmagan bitta videolar uchun ham ovoz bog'lamalari (spiker yorlig'i -> ovoz) saqlanishi uchun
+    alohida "avatar" doirasi. FAQAT ovoz bog'lamalari uchun — personaj/glossary/adminreview doirasiga ta'sir qilmaydi.
+    `voice_avatar_scope` sozlamasi bo'sh bo'lsa o'chiriladi (eski xatti-harakat)."""
+    if scope:
+        return scope
+    try:
+        v = (db.get_setting("voice_avatar_scope") or "avatar:default").strip()
+    except Exception:  # noqa: BLE001
+        v = "avatar:default"
+    return "" if v.lower() in ("off", "none", "0", "-") else v
+
+
 def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None, embeds=None, episode=0, verdicts=None, vprofile=None,
                admin_applied=None, video_id: str = "", emotions=None):
     """Qatorlar bo'yicha audio yo'llari ro'yxati (None = ovoz yo'q; PathList, .retry bilan) yoki None (eski yo'l ishlatilsin)."""
@@ -265,14 +278,15 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
         _v611_voice_policy(scope, mgr, alias, infos)
 
     _admin_char_sync(scope, alias, infos, admin_applied, video_id, episode)
-    res = asyncio.run(mgr.synthesize_script(lines, infos, scope, Path(wd) / "tts", target))
+    bind_scope = voice_bind_scope(scope)            # v6.20: yagona video uchun ham ovoz avatari (bog'lama) saqlanadi
+    res = asyncio.run(mgr.synthesize_script(lines, infos, bind_scope, Path(wd) / "tts", target))
     paths = PathList([None] * len(texts))
 
     def _retry(i, k, _lines=lines, _infos=infos):
         ln = next((x for x in _lines if x.index == i), None)
         if ln is None:
             return None
-        r2 = asyncio.run(mgr.synthesize_script([ln], _infos, scope, Path(wd) / f"tts_retry{k}", target))
+        r2 = asyncio.run(mgr.synthesize_script([ln], _infos, bind_scope, Path(wd) / f"tts_retry{k}", target))
         return r2.paths[i] if i < len(r2.paths) else None
     paths.retry = _retry
     for l in lines:
