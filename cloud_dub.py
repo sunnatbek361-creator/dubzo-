@@ -92,7 +92,7 @@ def probe_media(video: str) -> dict:
         ["ffprobe", "-v", "error", "-show_entries",
          "format=duration:stream=codec_type,start_time,duration,channels",
          "-of", "json", video],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, timeout=60,
     ).stdout
     info = json.loads(out)
     streams = info.get("streams") or []

@@ -13,6 +13,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("DB_PATH", ":memory:")
 os.environ.setdefault("BOT_TOKEN", "1:x")
+os.environ.setdefault("MAX_ACTIVE_PER_USER", "0")   # v6.21: benchmark bitta soxta foydalanuvchi bilan ko'p job yuboradi
 import capacity  # noqa: E402
 import db  # noqa: E402
 import jobqueue  # noqa: E402

@@ -9,7 +9,7 @@ PRE = r'''
 import os, sys, asyncio, json, time, tempfile, types
 sys.path.insert(0, os.environ["DUBZO_ROOT"])
 os.environ["BOT_TOKEN"] = "1:x"; os.environ["DB_PATH"] = ":memory:"; os.environ["ADMIN_IDS"] = "999"
-os.environ["STORAGE_DIR"] = tempfile.mkdtemp()
+os.environ["STORAGE_DIR"] = tempfile.mkdtemp(); os.environ["MAX_ACTIVE_PER_USER"] = "0"   # v6.21: bu test umumiy kunlik chegarani tekshiradi (bitta soxta foydalanuvchi)
 import db, config as cfg, capacity, jobqueue
 sys.path.insert(0, os.path.join(os.environ["DUBZO_ROOT"], "scripts"))
 import bench_queue_v68 as bq

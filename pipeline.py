@@ -23,7 +23,7 @@ def has_rubberband() -> bool:
     global _HAS_RUBBERBAND
     if _HAS_RUBBERBAND is None:
         try:
-            r = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=rubberband"], capture_output=True, text=True)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=rubberband"], capture_output=True, text=True, timeout=30)
             _HAS_RUBBERBAND = "Filter rubberband" in r.stdout
         except Exception:
             _HAS_RUBBERBAND = False
@@ -134,13 +134,13 @@ def build_vocal_remove_filter(
 
 
 def run(cmd: list[str]):
-    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run(cmd, check=True, capture_output=True, timeout=1800)
 
 
 def probe_duration(path: str) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, timeout=60,
     ).stdout.strip()
     return float(out)
 

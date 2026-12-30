@@ -45,7 +45,7 @@ def moov_first(path: str) -> bool:
 def probe(path: str) -> dict:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,pix_fmt",
-         "-of", "json", path], check=True, capture_output=True, text=True).stdout
+         "-of", "json", path], check=True, capture_output=True, text=True, timeout=60).stdout
     d = json.loads(out)
     v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), {})
     a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), {})
@@ -67,7 +67,7 @@ def diagnose(path: str) -> dict:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries",
          "format=duration,start_time:stream=codec_type,start_time,duration,avg_frame_rate,r_frame_rate,time_base,sample_rate",
-         "-of", "json", path], check=True, capture_output=True, text=True).stdout
+         "-of", "json", path], check=True, capture_output=True, text=True, timeout=60).stdout
     d = json.loads(out)
     st = d.get("streams", [])
     v = next((x for x in st if x.get("codec_type") == "video"), {})
@@ -131,7 +131,7 @@ def needs_transcode(info: dict) -> bool:
 
 
 def _run(cmd: list[str]):
-    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run(cmd, check=True, capture_output=True, timeout=1800)
 
 
 def ensure_web_ready(path: str) -> dict:
@@ -183,7 +183,7 @@ def _bitrate_height(path: str) -> tuple[float, int, float]:
     """(umumiy bitrate kbit/s, video balandligi, davomiylik)"""
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,height",
-         "-of", "json", path], check=True, capture_output=True, text=True).stdout
+         "-of", "json", path], check=True, capture_output=True, text=True, timeout=60).stdout
     d = json.loads(out)
     v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), {})
     dur = float(d.get("format", {}).get("duration") or 0.0)

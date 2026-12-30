@@ -30,6 +30,20 @@ class DailyCapReached(Exception):
         self.limit, self.used, self.resets_at = limit, used, resets_at
 
 
+class UserBusy(DailyCapReached):
+    """v6.21: bitta foydalanuvchining bir vaqtdagi faol joblari chegarasi (navbatni bir kishi to'ldirib yubormasligi uchun)."""
+    busy = True
+
+
+def active_jobs(user_id: int) -> int:
+    try:
+        r = db._x("SELECT COUNT(*) AS n FROM dub_jobs WHERE status IN ('queued','held','running','waiting_admin_review') "
+                  "AND json_extract(payload,'$.user_id')=?", (int(user_id),), "one")
+        return int(r["n"]) if r else 0
+    except Exception:  # noqa: BLE001 — jadval/JSON1 yo'q bo'lsa tekshiruv o'tkazib yuboriladi (xavfsiz tomonga: bloklamaydi)
+        return 0
+
+
 def day_start(ts: float | None = None) -> float:
     d = datetime.fromtimestamp(ts if ts is not None else _now(), TZ)
     return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -58,8 +72,17 @@ def cap() -> int:
         return 50
 
 
-def check_accept(user_id: int = 0) -> None:
+def check_accept(user_id: int = 0, user_cap: bool = True) -> None:
     """Yangi job qabul qilishdan oldin. Limit to'lgan bo'lsa DailyCapReached."""
+    if user_cap and user_id and not cfg.is_admin(user_id):
+        try:
+            mx = int(float(cfg.get("max_active_per_user") or 3))
+        except (TypeError, ValueError):
+            mx = 3
+        if mx > 0 and active_jobs(user_id) >= mx:
+            e = UserBusy(mx, active_jobs(user_id), next_reset())
+            e.limit = mx
+            raise e
     limit = cap()
     if not limit:
         return

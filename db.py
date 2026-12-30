@@ -46,6 +46,17 @@ CREATE TABLE IF NOT EXISTS payments(
 CREATE TABLE IF NOT EXISTS tts_voice_map(
   scope TEXT, speaker TEXT, voice_ref TEXT, gender TEXT, confidence REAL DEFAULT 0,
   source TEXT DEFAULT 'auto', updated INTEGER, PRIMARY KEY(scope, speaker));
+CREATE TABLE IF NOT EXISTS audit_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, actor INTEGER, action TEXT, target TEXT DEFAULT '', detail TEXT DEFAULT '',
+  ip TEXT DEFAULT '', ok INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS security_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, actor INTEGER DEFAULT 0, ip TEXT DEFAULT '', detail TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS ad_stats(
+  day TEXT, ad_id TEXT, surface TEXT, kind TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(day, ad_id, surface, kind));
+CREATE TABLE IF NOT EXISTS bot_ad_seen(
+  uid INTEGER, placement TEXT, last_ts INTEGER DEFAULT 0, day TEXT DEFAULT '', n_day INTEGER DEFAULT 0, last_ad TEXT DEFAULT '',
+  PRIMARY KEY(uid, placement));
+CREATE TABLE IF NOT EXISTS pay_seen(charge_id TEXT PRIMARY KEY, uid INTEGER, days INTEGER, amount INTEGER, ts INTEGER);
 CREATE TABLE IF NOT EXISTS tts_usage(
   day TEXT, provider TEXT, ok INTEGER DEFAULT 0, fail INTEGER DEFAULT 0, chars INTEGER DEFAULT 0,
   PRIMARY KEY(day, provider));
@@ -611,3 +622,62 @@ def episodes_by_vhash(vhash: str):
     if not vhash:
         return []
     return _x("SELECT series_id,ep,lang FROM episodes WHERE vhash=?", (vhash,), "all")
+
+
+# --- v6.21: audit, xavfsizlik hodisalari, reklama statistikasi (faqat agregat sonlar; foydalanuvchi ma'lumotlari minimal) ---
+def audit_add(actor: int, action: str, target: str = "", detail: str = "", ip: str = "", ok: bool = True):
+    _x("INSERT INTO audit_log(ts,actor,action,target,detail,ip,ok) VALUES(?,?,?,?,?,?,?)",
+       (int(time.time()), int(actor or 0), action[:60], str(target)[:80], str(detail)[:300], ip[:16], 1 if ok else 0))
+
+
+def audit_list(limit: int = 100, since: int = 0):
+    return _x("SELECT ts,actor,action,target,detail,ip,ok FROM audit_log WHERE ts>=? ORDER BY id DESC LIMIT ?", (since, max(1, min(500, int(limit)))), "all")
+
+
+def sec_add(kind: str, actor: int = 0, ip: str = "", detail: str = ""):
+    _x("INSERT INTO security_events(ts,kind,actor,ip,detail) VALUES(?,?,?,?,?)", (int(time.time()), kind[:40], int(actor or 0), ip[:16], str(detail)[:300]))
+    _x("DELETE FROM security_events WHERE id < (SELECT MAX(id) FROM security_events) - 5000")          # cheksiz o'smasin
+
+
+def sec_list(limit: int = 100, since: int = 0):
+    return _x("SELECT ts,kind,actor,ip,detail FROM security_events WHERE ts>=? ORDER BY id DESC LIMIT ?", (since, max(1, min(500, int(limit)))), "all")
+
+
+def ad_stat_inc(day: str, ad_id: str, surface: str, kind: str):
+    _x("INSERT INTO ad_stats(day,ad_id,surface,kind,n) VALUES(?,?,?,?,1) ON CONFLICT(day,ad_id,surface,kind) DO UPDATE SET n=n+1",
+       (day, ad_id[:40], surface[:20], kind[:10]))
+
+
+def ad_stats(since_day: str):
+    return _x("SELECT day,ad_id,surface,kind,n FROM ad_stats WHERE day>=? ORDER BY day DESC, ad_id", (since_day,), "all")
+
+
+def bot_ad_get(uid: int, placement: str):
+    return _x("SELECT last_ts,day,n_day,last_ad FROM bot_ad_seen WHERE uid=? AND placement=?", (uid, placement), "one")
+
+
+def bot_ad_day_total(uid: int, day: str) -> int:
+    r = _x("SELECT COALESCE(SUM(n_day),0) AS n FROM bot_ad_seen WHERE uid=? AND day=?", (uid, day), "one")
+    return int(r["n"] or 0) if r else 0
+
+
+def bot_ad_mark(uid: int, placement: str, day: str, ad_id: str):
+    r = bot_ad_get(uid, placement)
+    n = (int(r["n_day"]) + 1) if r and r["day"] == day else 1
+    _x("INSERT INTO bot_ad_seen(uid,placement,last_ts,day,n_day,last_ad) VALUES(?,?,?,?,?,?) "
+       "ON CONFLICT(uid,placement) DO UPDATE SET last_ts=?, day=?, n_day=?, last_ad=?",
+       (uid, placement, int(time.time()), day, n, ad_id, int(time.time()), day, n, ad_id))
+
+
+def pay_claim(charge_id: str, uid: int, days: int, amount: int) -> bool:
+    """To'lov (charge_id) faqat BIR marta hisobga olinadi (takroriy yetkazib berishdan premium ko'paymaydi)."""
+    try:
+        _x("INSERT INTO pay_seen(charge_id,uid,days,amount,ts) VALUES(?,?,?,?,?)", (charge_id, uid, days, amount, int(time.time())))
+        return True
+    except Exception:  # noqa: BLE001  (UNIQUE buzilishi)
+        return False
+
+
+def user_info(uid: int):
+    r = _x("SELECT id,lang,premium_until FROM users WHERE id=?", (uid,), "one")
+    return dict(r) if r else None

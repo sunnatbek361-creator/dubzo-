@@ -46,12 +46,23 @@ def install():
                 return lambda f: f
             get = post = delete = put = _dec
 
+            def add_middleware(self, *a, **k):
+                pass
+
+            def add_exception_handler(self, *a, **k):
+                pass
+
             def mount(self, *a, **k):
                 pass
         fa.FastAPI, fa.HTTPException, fa.Request = FastAPI, HTTPException, FakeRequest
         fa.Header = lambda default="": default
         resp = types.ModuleType("fastapi.responses")
         resp.FileResponse = FileResponse
+        resp.RedirectResponse = type("RedirectResponse", (), {"__init__": lambda self, url, status_code=302, headers=None: setattr(self, "url", url) or setattr(self, "status_code", status_code)})
+        resp.JSONResponse = type("JSONResponse", (), {"__init__": lambda self, c, status_code=200, **k: setattr(self, "content", c) or setattr(self, "status_code", status_code)})
+        exc = types.ModuleType("fastapi.exceptions")
+        exc.RequestValidationError = type("RequestValidationError", (Exception,), {})
+        sys.modules["fastapi.exceptions"] = exc
         static = types.ModuleType("fastapi.staticfiles")
         static.StaticFiles = lambda *a, **k: None
         sys.modules.update({"fastapi": fa, "fastapi.responses": resp, "fastapi.staticfiles": static})

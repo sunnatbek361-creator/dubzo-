@@ -166,7 +166,7 @@ class MiniAppBrowserTests(unittest.TestCase):
         page.wait_for_function("document.getElementById('vid').currentTime>1.2", timeout=10000)
         page.wait_for_function("document.getElementById('sp').style.display==='flex'", timeout=10000)   # post-roll
         self.assertEqual(page.evaluate("document.querySelectorAll('#sx_body iframe').length"), 1)
-        self.assertEqual(page.evaluate("document.querySelector('#sx_body iframe').getAttribute('sandbox')"), "allow-scripts allow-popups")
+        self.assertEqual(page.evaluate("document.querySelector('#sx_body iframe').getAttribute('sandbox')"), "")
         page.wait_for_function("document.getElementById('sx_skip').style.display===''", timeout=5000)
         page.click("#sx_skip")
         page.wait_for_function("document.getElementById('sp').style.display==='none'")

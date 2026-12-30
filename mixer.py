@@ -197,7 +197,7 @@ def make_gated_bg(video: str, windows: list[tuple[float, float]], out: str, wd: 
                   runner=None, align: str = "") -> str | None:
     """Asl audio -> 'nutq darvozasi' qo'llangan 48k stereo WAV (musiqa/effekt oyna tashqarisida o'zgarmaydi). Xato -> None (eski usulga qaytiladi).
     v6.17: `align` (align_filter) — asl audio T-vaqtga (video boshiga) tekislanadi, shunda maska (T-vaqt) va audio bir vaqt chizig'ida bo'ladi."""
-    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True))
+    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True, timeout=1800))
     wd = Path(wd)
     try:
         wins = merge_windows(windows, total_s)
@@ -220,7 +220,7 @@ def make_gated_bg(video: str, windows: list[tuple[float, float]], out: str, wd: 
 
 
 def decode_mono(path: str, sr: int = 16000, runner=None) -> np.ndarray:
-    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True))
+    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True, timeout=1800))
     r = run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"])
     return np.frombuffer(r.stdout, dtype="<i2").astype(np.float32) / 32768.0
 

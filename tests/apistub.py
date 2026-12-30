@@ -18,6 +18,12 @@ class _FastAPI:
         return lambda f: f
     get = post = put = delete = middleware = on_event = exception_handler = _dec
 
+    def add_middleware(self, *a, **k):
+        pass
+
+    def add_exception_handler(self, *a, **k):
+        pass
+
     def mount(self, *a, **k):
         pass
 
@@ -36,7 +42,8 @@ def install():
     mod("aiogram", Bot=object, Dispatcher=object, Router=object, F=object())
     mod("aiogram.types", LabeledPrice=lambda **k: k, Update=object)
     mod("fastapi", FastAPI=_FastAPI, Header=lambda *a, **k: "", HTTPException=_HTTPException, Request=object)
-    mod("fastapi.responses", FileResponse=_FileResponse)
+    mod("fastapi.responses", FileResponse=_FileResponse, RedirectResponse=object, JSONResponse=object)
+    mod("fastapi.exceptions", RequestValidationError=type("RequestValidationError", (Exception,), {}))
     mod("fastapi.staticfiles", StaticFiles=lambda **k: None)
     mod("runner", Job=object, bot=None, queue=None, parse_chat_id=lambda x: None)
     mod("pipeline", probe_duration=lambda p: 0.0, shrink=lambda p, mb: p)

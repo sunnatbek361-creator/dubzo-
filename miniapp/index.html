@@ -55,7 +55,7 @@ nav button{flex:1;border:0;border-radius:0;background:none;padding:14px;color:va
 #gate button.gb{background:var(--gold);color:#17120a}
 #ctl{display:flex;gap:10px;align-items:center;padding:8px 12px 0}#ctl button{width:44px;height:36px;border:0;border-radius:10px;background:#222;color:#fff;font-size:16px}
 #ctl input[type=range]{flex:1;accent-color:var(--gold)}#ctl #tc{padding:0;white-space:nowrap}
-.bx{border-radius:14px;overflow:hidden;margin:8px 0;background:var(--card)}.bx img{width:100%;display:block}.bx iframe{width:100%;height:110px;border:0}.bx.wide{grid-column:1/-1}
+.bx{border-radius:14px;overflow:hidden;margin:8px 0;background:var(--card)}.bx img{width:100%;display:block}.bx iframe{width:100%;height:110px;border:0}.bx.wide{grid-column:1/-1}.adt{display:flex;gap:10px;align-items:center;padding:10px}.adt img{width:72px;height:72px;object-fit:cover;border-radius:10px}.adb p{margin:2px 0;font-size:13px}.adc{display:inline-block;margin-top:4px;padding:4px 10px;border-radius:8px;background:var(--btn,#2a7fff);color:#fff;font-size:12px}
 #wm{position:absolute;color:#fff;opacity:.22;font-size:13px;pointer-events:none;z-index:25;transition:all 1s}
 #pl .bar{display:flex;gap:8px;padding:10px;align-items:center}.bar button{flex:1}
 #tc{font-variant-numeric:tabular-nums;font-size:13px;color:var(--gold);text-align:center}
@@ -116,7 +116,7 @@ const D={uz:{subt:"Davom etish uchun kanallarga a'zo bo'ling",subc:"✅ Obunani 
 let ui=(tg.initDataUnsafe?.user?.language_code==="ru")?"ru":"uz";try{ui=localStorage.getItem("ui")||ui}catch(e){}
 let aud=ui,cfg={},me={},cur=null,curEp=0,selCat="",curPlayKey="";
 const $=id=>document.getElementById(id),t=k=>D[ui][k];
-const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const _inf=new Map();
 /* Cheksiz loading bo'lmasin: so'rov vaqt chegarasi bor; bir xil POST/DELETE so'rov tugamaguncha qayta yuborilmaydi (tez-tez bosish) */
 /* Majburiy obuna oynasi: server a'zolikni tekshiradi (/api/sub); a'zo bo'lmaganda video berilmaydi */
@@ -175,10 +175,20 @@ async function goHome(){
  try{await home()}catch(e){tg.showAlert(t("err"))}
 }
 try{tg.BackButton.onClick(goHome)}catch(e){}
-function bxHTML(b,extra){return b.map(x=>x.network==="image"?`<div class="bx ${extra||""}"><img src="${esc(x.src)}" ${x.link?`onclick="tg.openLink('${esc(x.link)}')"`:""} alt=""></div>`:`<div class="bx ${extra||""}"><iframe sandbox="allow-scripts allow-popups" srcdoc="${esc(x.html)}"></iframe></div>`).join("")}
+/* v6.21: reklama xavfsizligi — inline onclick YO'Q (havola data-atributda, faqat https), matn/rasm DOM orqali, xom HTML skriptsiz sandbox'da */
+const safeLink=l=>(typeof l==="string"&&/^https:\/\/[^\s<>"']+$/.test(l))?l:"";
+function openAd(l){const u=safeLink(l);if(!u)return;try{u.indexOf("https://t.me/")===0&&tg.openTelegramLink?tg.openTelegramLink(u):tg.openLink(u)}catch(e){}}
+function adEvent(id,kind,surface){try{if(!id)return;api("ad_event",{slot:String(id).slice(0,32),kind:kind,surface:surface||"banner"}).catch(()=>{})}catch(e){}}
+function bxHTML(b,extra){return b.map(x=>{const cls=`bx ${extra||""}`,a=`data-ad="${esc(x.id)}" data-link="${esc(safeLink(x.link))}"`;
+ if(x.network==="image")return `<div class="${cls}" ${a}><img src="${esc(x.src)}" referrerpolicy="no-referrer" alt=""></div>`;
+ if(x.network==="text")return `<div class="${cls} adt" ${a}>${x.src?`<img src="${esc(x.src)}" referrerpolicy="no-referrer" alt="">`:""}<div class="adb"><small class="mut">Reklama</small><b>${esc(x.title)}</b><p>${esc(x.text)}</p>${x.link&&x.cta?`<span class="adc">${esc(x.cta)}</span>`:""}</div></div>`;
+ return `<div class="${cls}" ${a}><iframe sandbox="" referrerpolicy="no-referrer" srcdoc="${esc(x.html)}"></iframe></div>`}).join("")}
+document.addEventListener("click",e=>{const el=e.target.closest&&e.target.closest(".bx[data-ad]");if(!el)return;const l=el.getAttribute("data-link");if(l){adEvent(el.getAttribute("data-ad"),"click","banner");openAd(l)}});
+const _seenAd=new Set();
+function trackAds(root){try{(root||document).querySelectorAll(".bx[data-ad]").forEach(el=>{const id=el.getAttribute("data-ad");if(id&&!_seenAd.has(id)){_seenAd.add(id);adEvent(id,"view","banner")}})}catch(e){}}
 async function banners(){
  try{const b=await api("banners");if(!b.length)return;
-  $("v").insertAdjacentHTML("afterbegin",`<div id="bn">${bxHTML(b)}</div>`)}catch(e){}}
+  $("v").insertAdjacentHTML("afterbegin",`<div id="bn">${bxHTML(b)}</div>`);trackAds($("bn"))}catch(e){}}
 async function home_(){
  nav(1);
  try{
@@ -274,10 +284,10 @@ function runSponsor(spn){return new Promise(res=>{
  const showTap=()=>{if(tap||done)return;clearTimeout(guard);guard=setTimeout(()=>{if(!t0){clog("sp_notap","user did not tap");fin(false)}},60000);
   tap=document.createElement("button");tap.textContent="▶️";tap.style.cssText="position:absolute;inset:0;margin:auto;width:84px;height:84px;font-size:38px;border-radius:50%;border:0;z-index:5";
   tap.onclick=()=>{v.muted=false;v.play().then(()=>{try{tap.remove()}catch(e){}tap=null}).catch(e=>{clog("sp_tapfail",e&&e.name);fin(false)})};box.style.position="relative";box.appendChild(tap)};
- v.onplaying=()=>{if(!t0){t0=Date.now();clearTimeout(guard);if(tap){try{tap.remove()}catch(e){}tap=null}}};
+ v.onplaying=()=>{if(!t0){t0=Date.now();adEvent(spn.id||"","view","sponsor");clearTimeout(guard);if(tap){try{tap.remove()}catch(e){}tap=null}}};
  v.onended=()=>fin(true);
  v.onerror=()=>{const c=v.error;clog("sp_error","code="+(c&&c.code)+" "+(c&&c.message||"")+" src="+spn.url.slice(0,40));fin(false)};
- if(spn.link)v.onclick=()=>{try{tg.openLink(spn.link)}catch(e){}};
+ if(safeLink(spn.link))v.onclick=()=>{adEvent(spn.id||"","click","sponsor");openAd(spn.link)};
  skip.onclick=()=>fin(true);
  if(curFin)curFin(false);curFin=fin;
  box.appendChild(v);overlay(true);v.src=spn.url;
@@ -288,8 +298,13 @@ function runSponsor(spn){return new Promise(res=>{
 
 function runStatic(slot){return new Promise(res=>{
  const box=$("sx_body"),skip=$("sx_skip"),lab=$("sx_t");box.innerHTML="";skip.style.display="none";skip.textContent="Davom etish ⏭";
- if(slot.network==="html"){const f=document.createElement("iframe");f.setAttribute("sandbox","allow-scripts allow-popups");f.srcdoc=slot.html;box.appendChild(f)}
- else{const im=document.createElement("img");im.src=slot.src;if(slot.link)im.onclick=()=>{try{tg.openLink(slot.link)}catch(e){}};box.appendChild(im)}
+ if(slot.network==="html"){const f=document.createElement("iframe");f.setAttribute("sandbox","");f.referrerPolicy="no-referrer";f.srcdoc=slot.html;box.appendChild(f)}
+ else if(slot.network==="text"){const w=document.createElement("div");w.style.cssText="padding:18px;color:#fff;text-align:center";
+  if(safeLink(slot.src)){const im=document.createElement("img");im.src=slot.src;im.referrerPolicy="no-referrer";im.style.cssText="max-width:100%;max-height:45%;object-fit:contain";w.appendChild(im)}
+  const h=document.createElement("b");h.textContent=slot.title||"";const p=document.createElement("p");p.textContent=slot.text||"";w.appendChild(h);w.appendChild(p);
+  if(safeLink(slot.link)&&slot.cta){const c=document.createElement("button");c.textContent=slot.cta;c.onclick=()=>{adEvent(slot.id,"click","preroll");openAd(slot.link)};w.appendChild(c)}box.appendChild(w)}
+ else{const im=document.createElement("img");im.src=slot.src;im.referrerPolicy="no-referrer";if(safeLink(slot.link))im.onclick=()=>{adEvent(slot.id,"click","preroll");openAd(slot.link)};box.appendChild(im)}
+ adEvent(slot.id,"view","preroll");
  let el=0;const wait=slot.skip_after||5;overlay(true);
  const tick=setInterval(()=>{el++;lab.textContent=el<wait?`Reklama · ${wait-el}s`:"Reklama";if(el>=wait)skip.style.display=""},1000);
  skip.onclick=()=>{clearInterval(tick);box.innerHTML="";overlay(false);res(true)};
@@ -300,7 +315,7 @@ async function runSlot(slot){
   if(slot.network==="adsgram"){if(!window.Adsgram)return false;
    await Promise.race([window.Adsgram.init({blockId:slot.block_id}).show(),new Promise((_,rej)=>setTimeout(()=>rej(new Error("adsgram timeout")),90000))]);return true}
   if(slot.network==="video"&&slot.sponsor)return await runSponsor(slot.sponsor);
-  if(slot.network==="html"||slot.network==="image")return await runStatic(slot);
+  if(slot.network==="html"||slot.network==="image"||slot.network==="text")return await runStatic(slot);
  }catch(e){}
  return false;
 }
@@ -768,9 +783,22 @@ function adminExtras(){
    <div class="qm" id="adm"></div>
    <b>🎞 Sponsor videolar</b><div class="qm" id="adf"></div>
    <input id="adu" type="file" accept="video/*"><button class="gb" onclick="uploadAdVideo()">⬆️ Sponsor video yuklash</button>
+  </div>
+  <div class="card"><b>🤖 Bot reklamasi</b>
+   <small class="mut">Joylar: start · pre (tarjima oldidan) · post (tarjimadan keyin). Maydonlar: id, placements, title, text, photo (https), link (https), button, weight, enabled. Xom HTML yo'q; havolalar tekshiriladi.</small>
+   <textarea id="baj" rows="8" spellcheck="false" placeholder="[]"></textarea>
+   <div class="row"><button class="gb" onclick="saveBotAds()">💾 Saqlash</button><button onclick="loadStats()">📊 Statistika</button><button onclick="loadAudit()">🛡 Audit</button></div>
+   <div class="qm" id="bam"></div><div class="qm" id="ast"></div>
   </div></div>`);
- loadAds();pollQueue();clearInterval(qT);qT=setInterval(pollQueue,4000);
+ loadAds();loadBotAds();pollQueue();clearInterval(qT);qT=setInterval(pollQueue,4000);
 }
+async function loadBotAds(){try{const r=await api("admin/botads");$("baj").value=JSON.stringify(JSON.parse(r.raw||"[]"),null,1)}catch(e){}}
+async function saveBotAds(force){try{const r=await api("admin/botads",{raw:$("baj").value,force:!!force});
+ $("bam").innerHTML=r.ok?`✅ Saqlandi: ${r.saved} ta`+(r.errors.length?`<br>⚠️ ${r.errors.map(esc).join("<br>")}`:""):`❌ ${r.errors.map(esc).join("<br>")}<br><button class="db" onclick="saveBotAds(true)">Baribir saqlash (to'g'rilarini)</button>`}catch(e){$("bam").textContent="❌ "+e.message}}
+async function loadStats(){try{const r=await api("admin/adstats?days=7");
+ $("ast").innerHTML="<b>Oxirgi 7 kun</b><br>"+(r.rows.length?r.rows.map(x=>`${esc(x.ad)} · ${esc(x.surface)}: 👁 ${x.view} · 👆 ${x.click} · CTR ${x.ctr}%`).join("<br>"):"Ma'lumot yo'q")}catch(e){$("ast").textContent="❌"}}
+async function loadAudit(){try{const r=await api("admin/audit?limit=40");const f=x=>new Date(x.ts*1000).toLocaleString();
+ $("ast").innerHTML="<b>Admin harakatlari</b><br>"+(r.audit.map(x=>`${f(x)} · ${x.actor} · ${esc(x.action)} ${esc(x.target)} ${x.ok?"":"❌"}`).join("<br>")||"—")+"<br><b>Xavfsizlik hodisalari</b><br>"+(r.security.map(x=>`${f(x)} · ${esc(x.kind)} ${esc(x.detail).slice(0,60)}`).join("<br>")||"—")}catch(e){$("ast").textContent="❌"}}
 async function saveBackupCh(){try{await api("admin/setting",{key:"backup_channel_id",value:$("a_bkch").value.trim()});tg.showAlert("✅ Saqlandi");admin()}catch(e){tg.showAlert(t("err"))}}
 async function runBackup(){try{await api("admin/backup",{});tg.showAlert("✅ Backup yuborildi")}catch(e){tg.showAlert("❌ Backup xatosi")}}
 async function addCat(){try{await api("admin/category",{name_uz:$("c_uz").value,name_ru:$("c_ru").value});admin()}catch(e){tg.showAlert(t("err"))}}

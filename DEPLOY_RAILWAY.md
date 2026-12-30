@@ -45,3 +45,9 @@ Railway repo ILDIZIDAN quradi (Root Directory sozlanmagan). `dubzo/` ichki papka
 
 ### v6.20
 Zip ichidagi fayllarni repo ILDIZIGA chiqaring. Startup logida `DUBZO v6.20 ishga tushdi` ko'rinishi shart. Ovoz avatari: bitta videolar uchun spiker->ovoz bog'lamasi `avatar:default` doirasida saqlanadi (`/set voice_avatar_scope off` bilan o'chadi). Gemini jins chaqiruvi xato bersa 10 daqiqa o'tkazib yuboriladi (`gemini_gender_cooldown_s`).
+
+### v6.21 (reklama + xavfsizlik)
+Yangi sozlamalar (`/set` yoki Mini App admin): `bot_ads` (JSON; Mini App admin paneldagi "Bot reklamasi"), `bot_ads_on`, `bot_ad_cooldown_min` (30), `bot_ad_daily_cap` (6), `ad_domains` (ruxsat etilgan reklama domenlari, vergul bilan; bo'sh = barcha ommaviy https), `ad_block_words`, `ad_allow_http` (0), `ad_raw_html` (0 — xom HTML reklama o'chiq; `text`/`image` tarmog'idan foydalaning), `max_active_per_user` (3), `bot_rl_per_min` (25), `rl_user_per_min`, `rl_ip_per_min`, `admin_auth_max_age_s` (14400), `csp_mode` (enforce|report|off — Adsgram yoki boshqa reklama SDK buzilsa avval `report` ga o'tkazing).
+Telegram'ning rasmiy reklamasi (Sponsored Messages) Bot API orqali boshqarilmaydi — u Telegram mijozlarida ko'rsatiladi; bu modul faqat o'z reklamalaringiz uchun.
+Eslatma: avval `ad_slots` da `html` tarmog'i bilan saqlangan reklamalar endi tashlab yuboriladi (xavfsizlik); ularni `text`/`image` ga o'tkazing.
+Rate limit xotirada (bitta replika uchun). Railway'da `public_url` https bo'lsa bot reklama bosishlari `/r/<token>` orqali sanaladi.

@@ -30,12 +30,15 @@ import jobs
 import library
 import tts_bridge
 import tunnel
+import botads
+import secure
 from admin import IsAdmin, router as admin_router
 from tts_admin import router as tts_admin_router
 from filters import IsDubMedia
 from i18n import all_langs, t
 
 logging.basicConfig(level=logging.INFO)
+secure.install_log_redaction()      # v6.21: loglarda token/kalit/initData maskalanadi
 dp = runner.dp
 
 # Taniladigan, lekin yuklab OLINMAYDIGAN himoyalangan platformalar
@@ -92,6 +95,7 @@ async def send_welcome(m: Message, lang: str, uid: int):
         await m.answer(welcome_text(lang), reply_markup=ikb)
     else:
         await m.answer(welcome_text(lang), reply_markup=menu(lang, m.from_user.id))
+    botads.fire(m.bot, uid, "start", chat_id=m.chat.id)         # v6.21: start menyusidagi reklama joyi (premium/admin uchun ko'rsatilmaydi)
 
 
 def lang_kb() -> InlineKeyboardMarkup:
@@ -270,7 +274,7 @@ async def admin_upload(m: Message):
     try:
         await queue.put(Job(m.chat.id, m.from_user.id, "uz", v.file_id, lang, mode, int(sid), int(ep), uniq=getattr(v, "file_unique_id", "") or ""))
     except _cap().DailyCapReached as e:
-        return await m.answer(t(lang, "cap_full", n=e.limit))
+        return await m.answer(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
     await m.answer(f"✅ Navbatga qo'shildi: №{sid}, {ep}-qism, {lang}, {kind}")
 
 
@@ -348,7 +352,7 @@ async def ad_go(c: CallbackQuery, state: FSMContext):
     try:
         await queue.put(Job(c.message.chat.id, c.from_user.id, "uz", data["file_id"], lang, mode, int(sid), int(ep), uniq=data.get("uniq", "")))
     except _cap().DailyCapReached as e:
-        await c.message.edit_text(t(lang, "cap_full", n=e.limit))
+        await c.message.edit_text(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
         return await c.answer()
     await c.message.edit_text(f"✅ Navbatga qo'shildi: №{sid}, {ep}-qism, {lang}, {KIND_LABEL[kind]}")
     await c.answer()
@@ -380,7 +384,7 @@ async def got_video(m: Message, state: FSMContext):
     try:
         capacity.check_accept(m.from_user.id)          # umumiy kunlik limit (Asia/Tashkent): oldindan xabar berish
     except capacity.DailyCapReached as e:
-        return await m.answer(t(lang, "cap_full", n=e.limit))
+        return await m.answer(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
     title = (getattr(v, "file_name", None) or m.caption or "Video")[:80]
     await state.update_data(file_id=v.file_id, uniq=getattr(v, "file_unique_id", "") or "", title=title, size=getattr(v, "file_size", 0) or 0)
     rows = []
@@ -409,7 +413,7 @@ async def quick_dub(c: CallbackQuery, state: FSMContext):
     try:
         await queue.put(job)
     except _cap().DailyCapReached as e:
-        await c.message.edit_text(t(lang, "cap_full", n=e.limit))
+        await c.message.edit_text(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
         return await c.answer()
     db.log_job(c.from_user.id)
     await c.message.edit_text(t(lang, "queued", pos=queue.qsize()))
@@ -442,7 +446,7 @@ async def chose_mode(c: CallbackQuery, state: FSMContext):
     try:
         await queue.put(job)
     except _cap().DailyCapReached as e:
-        await c.message.edit_text(t(lang, "cap_full", n=e.limit))
+        await c.message.edit_text(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
         return await c.answer()
     db.log_job(c.from_user.id)
     await c.message.edit_text(t(lang, "queued", pos=queue.qsize()))
@@ -487,15 +491,32 @@ async def done_req(m: Message, command: CommandObject, bot: Bot):
 
 
 # ---------- Premium (Telegram Stars) ----------
+def _check_payment(uid: int, payload: str, currency: str, amount: int) -> int:
+    return secure.check_premium_payment(uid, payload, currency, amount, cfg.plans())
+
+
 @dp.pre_checkout_query()
 async def pre_checkout(q: PreCheckoutQuery):
+    try:
+        _check_payment(q.from_user.id, q.invoice_payload, q.currency, q.total_amount)
+    except ValueError as e:
+        secure.event("bad_payment", actor=q.from_user.id, detail=f"precheckout:{e}", alert=True)
+        return await q.answer(ok=False, error_message="To'lov ma'lumoti noto'g'ri / Неверные данные платежа")
     await q.answer(ok=True)
 
 
 @dp.message(F.successful_payment)
 async def paid(m: Message):
-    days = int(m.successful_payment.invoice_payload.split(":")[1])
+    sp = m.successful_payment
+    try:
+        days = _check_payment(m.from_user.id, sp.invoice_payload, sp.currency, sp.total_amount)
+    except ValueError as e:
+        secure.event("bad_payment", actor=m.from_user.id, detail=f"paid:{e}", alert=True)
+        return
+    if not db.pay_claim(sp.telegram_payment_charge_id, m.from_user.id, days, sp.total_amount):
+        return                                         # takroriy yetkazib berish: premium ikki marta berilmaydi
     db.add_premium(m.from_user.id, days)
+    secure.audit(m.from_user.id, "premium_paid", str(m.from_user.id), f"days={days} stars={sp.total_amount}")
     await m.answer(t(L(m.from_user.id), "premium_ok", days=days))
 
 
@@ -511,7 +532,7 @@ async def _dub_from_link(m: Message, url: str, mode: str = "bg"):
     try:
         capacity.check_accept(m.from_user.id)
     except capacity.DailyCapReached as e:
-        return await m.answer(t(lang, "cap_full", n=e.limit))
+        return await m.answer(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
     target = (cfg.dub_langs() or ["uz"])[0]
     wait = await m.answer("⏳ Havoladan yuklanmoqda…")
     try:
@@ -522,7 +543,7 @@ async def _dub_from_link(m: Message, url: str, mode: str = "bg"):
         logging.warning("havoladan dublyaj rad etildi: %s", e)
         return await wait.edit_text("❌ " + str(e))
     except _cap().DailyCapReached as e:
-        return await wait.edit_text(t(lang, "cap_full", n=e.limit))
+        return await wait.edit_text(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
     except Exception:  # noqa: BLE001
         logging.exception("havoladan dublyaj xatosi")
         return await wait.edit_text("❌ Havolani qayta ishlashda kutilmagan xato. Video faylni to'g'ridan-to'g'ri yuboring.")
@@ -550,7 +571,7 @@ async def cmd_ytdub(m: Message):
     try:
         capacity.check_accept(m.from_user.id)
     except capacity.DailyCapReached as e:
-        return await m.answer(t(lang, "cap_full", n=e.limit))
+        return await m.answer(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
     wait = await m.answer("⏳ YouTube tekshirilmoqda…")
     loop = asyncio.get_running_loop()
     last = {"txt": ""}
@@ -569,7 +590,7 @@ async def cmd_ytdub(m: Message):
         logging.warning("ytdub rad etildi [%s]: %s", e.code, e)
         return await wait.edit_text("❌ " + str(e))
     except _cap().DailyCapReached as e:
-        return await wait.edit_text(t(lang, "cap_full", n=e.limit))
+        return await wait.edit_text(t(lang, "user_busy" if getattr(e, "busy", False) else "cap_full", n=e.limit))
     except Exception:  # noqa: BLE001
         logging.exception("ytdub kutilmagan xato")
         return await wait.edit_text("❌ Kutilmagan xato. Video faylni to'g'ridan-to'g'ri yuboring.")
@@ -617,6 +638,37 @@ async def link(m: Message):
 import forcesub  # noqa: E402
 from forcesub_bot import ForceSubMiddleware, keyboard as _fs_kb, router as fsub_router  # noqa: E402
 
+from aiogram import BaseMiddleware  # noqa: E402
+
+
+class FloodMiddleware(BaseMiddleware):
+    """v6.21: foydalanuvchi bo'yicha xabar/tugma tezligi chegarasi (admin istisno). Oshsa — jim e'tiborsiz qoldiriladi, hodisa yoziladi."""
+
+    async def __call__(self, handler, event, data):
+        u = getattr(event, "from_user", None)
+        if u is not None and not cfg.is_admin(u.id):
+            ok, _ = secure.hit("bot", u.id, secure.setting("bot_rl_per_min"))
+            if not ok:
+                ok2, _ = secure.hit("bot_flood_log", u.id, 1, 300)
+                if ok2:
+                    secure.event("bot_flood", actor=u.id, detail="xabar tezligi oshdi")
+                return None
+        return await handler(event, data)
+
+
+dp.message.outer_middleware(FloodMiddleware())
+dp.callback_query.outer_middleware(FloodMiddleware())
+
+
+async def _notify_admins(text: str):
+    for a in sorted(cfg.admins()):
+        try:
+            await runner.bot.send_message(a, text)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+secure.set_notifier(_notify_admins)
 dp.message.outer_middleware(ForceSubMiddleware())
 dp.callback_query.outer_middleware(ForceSubMiddleware())
 dp.include_router(fsub_router)
@@ -739,7 +791,7 @@ async def worker(bot: Bot, n: int = 0):
         while n >= await asyncio.to_thread(capacity.allowed_workers, jobs.worker_count(cfg.get("dub_workers"))):
             await asyncio.sleep(5)
         job: Job = await queue.get()
-        tmp = tempfile.mkdtemp(prefix="dubzo_")
+        tmp = tempfile.mkdtemp(prefix=f"dubzo_u{int(job.user_id) % 10**9}_")      # v6.21: har foydalanuvchi/job uchun alohida vaqtinchalik papka
         status_msg = None
         tkey = jobs.tracker.start(job, n)
         ok, err = False, ""
@@ -761,6 +813,17 @@ async def worker(bot: Bot, n: int = 0):
                     except Exception:
                         logging.exception("download msg send failed")
                     continue
+            try:                                              # v6.21: haqiqiy fayl formati (bayt imzosi) — kengaytma/MIME ga ishonilmaydi
+                await asyncio.to_thread(secure.sniff_media, src)
+            except ValueError as _se:
+                secure.event("bad_media", actor=job.user_id, detail=str(_se))
+                try:
+                    await bot.send_message(job.chat_id, t(job.lang, "bad_media"))
+                except Exception:
+                    pass
+                continue
+            if job.mode != "raw" and not job.series_id:
+                botads.fire(bot, job.user_id, "pre", chat_id=job.chat_id)      # v6.21: tarjima oldidan reklama — fon rejimida, pipeline'ni kutdirmaydi
             if job.mode == "raw":
                 out = src
             else:
@@ -842,6 +905,8 @@ async def worker(bot: Bot, n: int = 0):
                                          caption=caption, reply_markup=kb)
                 else:
                     await bot.send_message(job.chat_id, caption, reply_markup=kb)
+                if not job.series_id:
+                    botads.fire(bot, job.user_id, "post", chat_id=job.chat_id)  # v6.21: tarjima tugagach reklama (fon rejimi)
                 if cfg.is_admin(job.user_id):
                     rep = tts_bridge.read_report(Path(tmp) / "w")
                     if rep:
@@ -883,8 +948,8 @@ async def worker(bot: Bot, n: int = 0):
 
 
 async def main():
-    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf") if (Path(__file__).parent / (n + ".py")).exists()]
-    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf"} - set(_have))) or "-")
+    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf", "secure", "botads") if (Path(__file__).parent / (n + ".py")).exists()]
+    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf", "secure", "botads"} - set(_have))) or "-")
     api_url = cfg.get("bot_api_url")
     session = (AiohttpSession(api=TelegramAPIServer.from_base(api_url), timeout=300) if api_url
                else AiohttpSession(timeout=300))   # katta videoni backup kanalga yuborishda 60 s yetmaydi

@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BODY = r'''
 import os, sys, json
 sys.path.insert(0, os.environ["DUBZO_ROOT"])
-os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"
+os.environ["DB_PATH"] = ":memory:"; os.environ["BOT_TOKEN"] = "1:x"; os.environ["AD_RAW_HTML"] = "1"   # v6.21: xom HTML reklama endi sukut bo`yicha o`chiq
 import db, config as cfg, ads, sponsor
 assert cfg.clean_setting("sponsor_skip_after", "7") == "7"
 for bad in ("-1", "121", "x", "5.5"):

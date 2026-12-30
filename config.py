@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-VERSION = "6.20"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
+VERSION = "6.21"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
 
 
 def _load_env():
@@ -63,6 +63,10 @@ DEFAULTS = {
     "src_langs": "auto",              # v6.13: ruxsat etilgan manba tillar (vergul bilan, masalan en,ru,ko) yoki auto = barchasi
     "profile_cache": "1",             # v6.11: audio profil keshi (takroriy tahlil yo'q)
     "profile_workers": "1",           # v6.11: parallel audio tahlil ishchilari. Standart 1: 2 yadroli o'lchovda (PERFORMANCE_REPORT_V6_11) thread-parallel SEKINROQ chiqdi; yadro ko'p mashinada sinab oshiring
+    "bot_ads_on": "1", "bot_ads": "[]", "bot_ad_cooldown_min": "30", "bot_ad_daily_cap": "6",
+    "ad_allow_http": "0", "ad_raw_html": "0", "ad_domains": "", "ad_block_words": "",
+    "max_active_per_user": "3", "csp_mode": "enforce", "bot_rl_per_min": "25", "rl_user_per_min": "150", "rl_ip_per_min": "400",
+    "auth_max_age_s": "86400", "admin_auth_max_age_s": "14400",
     "voice_avatar_scope": "avatar:default",  # v6.20: serialga kirmagan videolar uchun ham ovoz avatari (spiker->ovoz bog'lamasi) saqlanadi; off = o'chirish
     "gemini_gender_cooldown_s": "600",
     "tts_verify": "1",           # 1 = TTS chiqishini tekshirish (F0/tembr/iz bo'yicha oldingi ovoz bilan solishtirish; faqat ogohlantiradi)
@@ -89,7 +93,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "voice_avatar_scope", "gemini_gender_cooldown_s", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review", "gemini_deadline_s", "gemini_timeout_s", "gemini_brief_min_lines", "gemini_voice_deadline_s", "gemini_voice_timeout_s", "gender_parallel", "yt_enabled", "stt_workers",
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "voice_avatar_scope", "gemini_gender_cooldown_s", "bot_ads_on", "bot_ads", "bot_ad_cooldown_min", "bot_ad_daily_cap", "ad_allow_http", "ad_raw_html", "ad_domains", "ad_block_words", "max_active_per_user", "csp_mode", "bot_rl_per_min", "rl_user_per_min", "rl_ip_per_min", "auth_max_age_s", "admin_auth_max_age_s", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review", "gemini_deadline_s", "gemini_timeout_s", "gemini_brief_min_lines", "gemini_voice_deadline_s", "gemini_voice_timeout_s", "gender_parallel", "yt_enabled", "stt_workers",
             "stt_order", "stage_checkpoints", "global_daily_cap", "daily_cap_admin_exempt", "dyn_concurrency", "min_free_mb", "cloudflare_enabled", "cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model", "cloudflare_stt_chunk"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 

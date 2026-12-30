@@ -9,16 +9,19 @@ import logging
 import os
 import re
 import time
+from datetime import timedelta
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import parse_qsl
 
 from aiogram.types import LabeledPrice, Update
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 import ads
+import botads
+import secure
 import jobs
 import cloud_dub
 import config as cfg
@@ -33,22 +36,44 @@ from i18n import t
 TOKEN = cfg.TOKEN
 SECRET = hashlib.sha256(("media:" + TOKEN).encode()).digest()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+secure.install(app)          # v6.21: rate limit, CSP/clickjacking sarlavhalari, Origin (CSRF), hajm, xavfsiz xato javoblari
 _tasks: set = set()
 
 
-def auth(init_data: str) -> dict:
-    """Telegram Mini App initData imzosini tekshiradi."""
+def _parse_init(init_data: str, max_age: int) -> dict:
+    """Telegram rasmiy algoritmi: HMAC-SHA256(WebAppData+bot token) bo'yicha imzo; faqat xom initData tekshiriladi (mijoz tomondagi "unsafe" obyekt ishonchsiz)."""
+    if not init_data or len(init_data) > 4096:
+        raise ValueError("empty")
+    parsed = dict(parse_qsl(init_data, keep_blank_values=True))
+    got = parsed.pop("hash")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    calc = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(calc, got):
+        raise ValueError("sig")
+    age = time.time() - int(parsed["auth_date"])
+    if age > max_age or age < -120:                       # eskirgan yoki kelajakdagi auth_date
+        raise ValueError("stale")
+    user = json.loads(parsed["user"])
+    if not isinstance(user, dict) or not isinstance(user.get("id"), int) or user["id"] <= 0 or user.get("is_bot"):
+        raise ValueError("user")
+    return user
+
+
+def auth(init_data: str, max_age: int | None = None) -> dict:
+    """initData imzosi + yangilik + foydalanuvchi bo'yicha rate limit. Xato bo'lsa 401 (sababi ichki hodisa sifatida yoziladi, mijozga aytilmaydi)."""
+    ip = secure.ctx().get("ip", "")
     try:
-        parsed = dict(parse_qsl(init_data, keep_blank_values=True))
-        got = parsed.pop("hash")
-        check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-        key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
-        calc = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(calc, got) or time.time() - int(parsed["auth_date"]) > 86400:
-            raise ValueError
-        return json.loads(parsed["user"])
-    except Exception:
-        raise HTTPException(401, "auth")
+        u = _parse_init(init_data, int(max_age or secure.setting("auth_max_age_s")))
+    except Exception as e:  # noqa: BLE001
+        ok, _ = secure.hit("authfail", ip or "?", secure.setting("rl_fail_per_10min"), 600)
+        secure.event("bad_initdata", detail=type(e).__name__ + (":" + str(e)[:20] if isinstance(e, ValueError) else ""), alert=not ok)
+        raise HTTPException(401 if ok else 429, "auth")
+    ok, ra = secure.hit("user", u["id"], secure.setting("rl_user_per_min"))
+    if not ok:
+        secure.event("rate_limit_user", actor=u["id"], detail=secure.ctx().get("path", ""))
+        raise HTTPException(429, "limit")
+    return u
 
 
 def sign(uid: int, eid: int, exp: int, kind: str = "ep") -> str:
@@ -643,9 +668,27 @@ async def invoice(body: dict, x_init_data: str = Header("")):
 
 
 def admin_auth(init_data: str) -> dict:
+    """Har bir admin API so'rovida SERVER tomonda: imzo + yangi initData (<= admin_auth_max_age_s) + admin huquqi + admin rate limit.
+    Ruxsatsiz urinish xavfsizlik hodisasi (adminlarga ogohlantirish) va audit yozuvi sifatida qayd etiladi. Muvaffaqiyatli o'zgartiruvchi so'rovlar audit qilinadi."""
     u = auth(init_data)
+    try:                                                   # admin uchun initData yangiroq bo'lishi shart (imzo auth() da allaqachon tekshirilgan)
+        ad = int(dict(parse_qsl(init_data)).get("auth_date", ""))
+        if time.time() - ad > int(secure.setting("admin_auth_max_age_s")):
+            secure.event("admin_stale_auth", actor=u["id"], detail=secure.ctx().get("path", ""))
+            raise HTTPException(401, "auth")
+    except (ValueError, TypeError):
+        pass
+    c = secure.ctx()
     if not cfg.is_admin(u["id"]):
+        secure.event("admin_denied", actor=u["id"], detail=f"{c.get('method','')} {c.get('path','')[:60]}", alert=True)
+        secure.audit(u["id"], "admin_denied", c.get("path", ""), "", False)
         raise HTTPException(403, "admin")
+    ok, _ = secure.hit("admin", u["id"], secure.setting("rl_admin_per_min"))
+    if not ok:
+        secure.event("rate_limit_admin", actor=u["id"], detail=c.get("path", ""))
+        raise HTTPException(429, "limit")
+    if c.get("method", "GET") not in ("GET", "HEAD", "OPTIONS"):
+        secure.audit(u["id"], "admin_" + c.get("method", "").lower(), c.get("path", "")[:80])
     return u
 
 
@@ -680,11 +723,12 @@ async def admin_overview(x_init_data: str = Header("")):
 
 @app.post("/api/admin/setting")
 async def admin_setting(body: dict, x_init_data: str = Header("")):
-    admin_auth(x_init_data)
+    admin_u = admin_auth(x_init_data)
     k = str(body.get("key") or "").strip().lower()
     v = str(body.get("value") or "").strip()
     if k not in cfg.EDITABLE:
         raise HTTPException(400, "invalid key")
+    secure.audit(admin_u["id"], "setting", k, "(secret)" if k in cfg.SECRETS else v[:60])
     if k == "dub_backend" and v.lower() not in ("auto", "cloud", "local"):
         raise HTTPException(400, "invalid dub_backend")
     if k in cfg.SECRETS:
@@ -752,8 +796,14 @@ async def admin_premium(body: dict, x_init_data: str = Header("")):
 
 @app.post("/api/admin/grant")
 async def admin_grant(body: dict, x_init_data: str = Header("")):
-    admin_auth(x_init_data)
-    uid, days = int(body["user_id"]), int(body["days"])
+    a = admin_auth(x_init_data)
+    try:
+        uid, days = int(body["user_id"]), int(body["days"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "user_id/days")
+    if uid <= 0 or days < -1 or days > 3650:
+        raise HTTPException(400, "oraliq")
+    secure.audit(a["id"], "premium_grant", str(uid), f"days={days}")
     if days > 0:
         until = db.add_premium(uid, days)
     else:
@@ -1005,7 +1055,7 @@ async def banners(pos: str = "banner", x_init_data: str = Header("")):
     if pos not in ads.BANNER_POSITIONS:
         pos = "banner"
     plan = ads.plan_for(_effective_slots(), 0, db.is_premium(u["id"]), cfg.is_admin(u["id"]))
-    return [b for b in plan["banner"] if b["position"] == pos and b["network"] in ("image", "html")]
+    return [b for b in plan["banner"] if b["position"] == pos and b["network"] in ("image", "html", "text")]
 
 
 @app.get("/api/admin/queue")
@@ -1095,6 +1145,97 @@ async def admin_backup_now(x_init_data: str = Header("")):
     if not ok:
         raise HTTPException(500, msg)
     return {"ok": True}
+
+
+# ---------- v6.21: reklama statistikasi, bot reklamasi, audit/xavfsizlik (admin) ----------
+def _today() -> str:
+    return botads.today()
+
+
+@app.post("/api/ad_event")
+async def ad_event(body: dict, x_init_data: str = Header("")):
+    """Mini App reklama ko'rish/bosish hisobi. Faqat mavjud, yoqilgan slot; premium/admin hisobga olinmaydi; foydalanuvchi bo'yicha limit."""
+    u = auth(x_init_data)
+    ok, _ = secure.hit("adev", u["id"], secure.setting("rl_ad_event_per_min"))
+    if not ok:
+        return {"ok": False}
+    sid, kind = str(body.get("slot") or ""), str(body.get("kind") or "")
+    surface = str(body.get("surface") or "app")[:12]
+    if kind not in ("view", "click") or not ads._ID.match(sid) or not re.match(r"^[a-z_]{1,12}$", surface):
+        raise HTTPException(400, "invalid")
+    if db.is_premium(u["id"]) or cfg.is_admin(u["id"]):
+        return {"ok": True, "counted": False}
+    if not any(x["id"] == sid and x["enabled"] for x in _effective_slots()):
+        return {"ok": True, "counted": False}
+    db.ad_stat_inc(_today(), sid, "app_" + surface, kind)
+    return {"ok": True, "counted": True}
+
+
+@app.get("/r/{token}")
+async def bot_ad_redirect(token: str):
+    """Bot reklamasi bosilishi: imzolangan token -> bazadagi tekshirilgan havola. Ixtiyoriy URL'ga yo'naltirmaydi (ochiq redirect yo'q)."""
+    url = botads.resolve_click(token)
+    if not url:
+        raise HTTPException(404)
+    return RedirectResponse(url, status_code=302, headers={"referrer-policy": "no-referrer"})
+
+
+@app.get("/api/admin/adstats")
+async def admin_adstats(days: int = 7, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    days = max(1, min(90, int(days)))
+    since = (datetime_now_tz() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    rows = db.ad_stats(since)
+    agg: dict = {}
+    for r in rows:
+        a = agg.setdefault((r["ad_id"], r["surface"]), {"ad": r["ad_id"], "surface": r["surface"], "view": 0, "click": 0})
+        a[r["kind"]] = a.get(r["kind"], 0) + int(r["n"])
+    out = sorted(agg.values(), key=lambda x: (-x["view"], x["ad"]))
+    for a in out:
+        a["ctr"] = round(100 * a["click"] / a["view"], 2) if a["view"] else 0.0
+    return {"since": since, "rows": out}
+
+
+def datetime_now_tz():
+    from datetime import datetime
+    return datetime.now(botads.TZ)
+
+
+@app.get("/api/admin/botads")
+async def admin_botads_get(x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    return {"raw": cfg.get("bot_ads") or "[]", "placements": list(botads.PLACEMENTS),
+            "settings": {k: cfg.get(k) or "" for k in ("bot_ads_on", "bot_ad_cooldown_min", "bot_ad_daily_cap")}}
+
+
+@app.post("/api/admin/botads")
+async def admin_botads_set(body: dict, x_init_data: str = Header("")):
+    u = admin_auth(x_init_data)
+    lst, errors = botads.parse_ads(str(body.get("raw") or "[]"))
+    if errors and not body.get("force"):
+        return {"ok": False, "errors": errors}
+    db.set_setting("bot_ads", json.dumps(lst, ensure_ascii=False))
+    secure.audit(u["id"], "botads_set", "", f"{len(lst)} ta reklama")
+    return {"ok": True, "saved": len(lst), "errors": errors}
+
+
+@app.get("/api/admin/audit")
+async def admin_audit(limit: int = 100, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    return {"audit": [dict(r) for r in db.audit_list(limit)], "security": [dict(r) for r in db.sec_list(limit)]}
+
+
+@app.get("/api/admin/user")
+async def admin_user(id: int, x_init_data: str = Header("")):
+    """Premium holati (faqat id, til, muddat — boshqa shaxsiy ma'lumot yo'q)."""
+    admin_auth(x_init_data)
+    if id <= 0:
+        raise HTTPException(400)
+    r = db.user_info(id)
+    if not r:
+        raise HTTPException(404)
+    until = int(r["premium_until"] or 0)
+    return {"id": r["id"], "lang": r["lang"], "premium_until": until, "premium": until > time.time(), "admin": cfg.is_admin(id)}
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "miniapp", html=True), name="static")

@@ -86,7 +86,7 @@ class JobQueue:
         counts = 0 if getattr(job, "mode", "") == "raw" else 1          # xom (dublyajsiz) yuklash kunlik dublyaj limitiga kirmaydi
         if enforce_cap and counts:
             import capacity
-            capacity.check_accept(getattr(job, "user_id", 0))
+            capacity.check_accept(getattr(job, "user_id", 0), user_cap=not getattr(job, "series_id", 0))      # v6.21: katalog (serial) yuklashlari foydalanuvchi chegarasiga kirmaydi
         jid = db._x("INSERT INTO dub_jobs(jkey,status,priority,payload,created,counts) VALUES(?,?,?,?,?,?)",
                     (key, "queued", int(priority), json.dumps(dataclasses.asdict(job)), int(time.time()), counts))
         job.jid = jid

@@ -6,6 +6,7 @@ Har bir redirect qayta tekshiriladi (redirect orqali ichki manzilga o'tish mumki
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urljoin, urlparse
 
@@ -50,6 +51,8 @@ def check_url(url: str, *, resolver=resolve_host) -> str:
         raise UnsafeURL("bu port ruxsat etilmagan")
     if host in _BAD_HOSTS or host.endswith(_BAD_SUFFIX):
         raise UnsafeURL("ichki manzilga so'rov yuborib bo'lmaydi")
+    if re.fullmatch(r"(0x[0-9a-f]+|\d+)(\.(0x[0-9a-f]+|\d+)){0,3}", host) and not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host):
+        raise UnsafeURL("sonli/o'n oltilik IP yozuvi ruxsat etilmaydi")          # 2130706433, 0x7f000001 kabi yashirin 127.0.0.1
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
