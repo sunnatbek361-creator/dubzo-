@@ -177,6 +177,9 @@ class TTSManager:
             if b is not None and bound is None and b.source in ("auto", "provisional"):
                 b = None                      # avtomatik bog'lama eskirgan (provayder/ovoz endi yo'q): qayta bog'laymiz
             confirmed = voicepick.is_confirmed(b)
+            admin_now = "mode:admin" in (getattr(info, "reasons", ()) or ())
+            if b is not None and admin_now and voicepick.gender_conflict(info, b.gender):
+                bound, confirmed, b = None, False, None   # v6.22: admin jinsi ESKI bog'lamadan (auto_verified/locked ham) USTUN — ovoz qayta tanlanadi
             if b is not None and not confirmed and voicepick.gender_conflict(info, b.gender):
                 bound, confirmed, b = None, False, None   # tasdiqlanmagan bog'lamaga ZID yangi dalil — qayta bog'lanadi. v6.11: TASDIQLANGAN (admin/auto_verified/locked) dub ovoz manba ovozi o'zgarsa ham saqlanadi
             stale = (bound is not None and not confirmed and getattr(info, "verdict", "") in ("male", "female") and bound.gender != info.verdict)
@@ -200,7 +203,7 @@ class TTSManager:
                     if b is None:
                         # v6.10: vaqtinchalik (pending) personaj ham bir xil ovozda qoladi ('provisional' — TASDIQLANMAGAN, is_confirmed=False);
                         # ishonchli verdict ZID kelsa yoki tasdiqlansa qayta bog'lanadi. Aks holda har qismda ovoz aylanib ketardi.
-                        src = "provisional" if pend else voicepick.binding_source(info, cands[0].gender)
+                        src = "provisional" if pend else ("admin" if (admin_now and cands[0].gender == getattr(info, "verdict", "")) else voicepick.binding_source(info, cands[0].gender))
                         self.bindings.set(Binding(scope, sp, cands[0].ref, cands[0].gender, info.confidence, src))
                     elif b.source in ("auto", "provisional") and not pend and voicepick.binding_source(info, cands[0].gender) == "auto_verified" and cands[0].ref == b.voice_ref:
                         self.bindings.set(Binding(scope, sp, b.voice_ref, b.gender, info.confidence, "auto_verified"))

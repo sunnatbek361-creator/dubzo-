@@ -948,8 +948,8 @@ async def worker(bot: Bot, n: int = 0):
 
 
 async def main():
-    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf", "secure", "botads") if (Path(__file__).parent / (n + ".py")).exists()]
-    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf", "secure", "botads"} - set(_have))) or "-")
+    _have = [n for n in ("finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf", "secure", "botads", "voiceassign") if (Path(__file__).parent / (n + ".py")).exists()]
+    logging.info("DUBZO v%s ishga tushdi (modullar: %s; yo'q: %s)", cfg.VERSION, ",".join(_have), ",".join(sorted({"finalcheck", "subflow", "dialogue", "dubflow", "youtube", "ytdl", "perf", "secure", "botads", "voiceassign"} - set(_have))) or "-")
     api_url = cfg.get("bot_api_url")
     session = (AiohttpSession(api=TelegramAPIServer.from_base(api_url), timeout=300) if api_url
                else AiohttpSession(timeout=300))   # katta videoni backup kanalga yuborishda 60 s yetmaydi

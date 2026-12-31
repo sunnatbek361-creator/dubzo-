@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import subprocess
 import wave
 from pathlib import Path
@@ -193,30 +194,137 @@ def align_filter(a_start: float, v_start: float) -> str:
     return ""
 
 
+REFINE_PRE, REFINE_POST = 0.50, 0.80     # v6.22: STT oynasi chetidan asl nutq faolligi bo'yicha shuncha gacha kengaytiriladi (soniya)
+REFINE_REL_DB = 18.0                     # kadr darajasi oyna ichidagi mediandan shuncha dB dan past tushmaguncha nutq davom etyapti deb hisoblanadi
+REFINE_FRAME = 0.05
+
+
+def _frame_levels(x: np.ndarray, a: float, b: float, sr: int, frame: float = REFINE_FRAME) -> np.ndarray:
+    """[a,b] oralig'ida nutq polosasi (150-3800 Hz) kadr RMS dB (FFT, scipy'siz)."""
+    n = max(int(frame * sr), 64)
+    i0, i1 = max(int(a * sr), 0), min(int(b * sr), len(x))
+    out = []
+    win = np.hanning(n)
+    f = np.fft.rfftfreq(n, 1 / sr)
+    band = (f >= 150.0) & (f <= 3800.0)
+    for k in range(i0, i1 - n + 1, n):
+        sp = np.fft.rfft(x[k:k + n] * win)
+        pw = (np.abs(sp[band]) ** 2).sum() / (n ** 2) * 2
+        out.append(10 * math.log10(max(pw, 1e-12)))
+    return np.array(out, dtype=np.float64)
+
+
+def refine_windows(x_src: np.ndarray, wins: list[tuple[float, float]], total_s: float, sr: int = 16000,
+                   pre: float = REFINE_PRE, post: float = REFINE_POST, rel_db: float = REFINE_REL_DB) -> list[tuple[float, float]]:
+    """v6.22: STT vaqt belgilari ko'pincha so'z oxirini/boshini kesib qo'yadi -> asl inglizcha so'z dumi TTS tugagach qayta eshitiladi.
+    Har oyna cheti asl audioning nutq polosasi darajasi oyna ichidagi mediandan `rel_db` dan baland bo'lib turguncha (ko'pi bilan pre/post)
+    kengaytiriladi; qo'shni oynaga yetmaydi (oradagi masofaning yarmigacha). Aniq sukunat/musiqa-faqat joylarda kengaymaydi."""
+    out = []
+    ws = sorted(wins)
+    for k, (a, b) in enumerate(ws):
+        lv = _frame_levels(x_src, a, b, sr)
+        if lv.size < 2:
+            out.append((a, b))
+            continue
+        ctx = _frame_levels(x_src, max(a - 1.5, 0.0), min(b + 1.5, total_s), sr)
+        floor = float(np.percentile(ctx, 10)) if ctx.size >= 6 else -120.0       # mahalliy fon (musiqa/shovqin) darajasi
+        thr = max(float(np.median(lv)) - rel_db, floor + 8.0)
+        lim_lo = (ws[k - 1][1] + a) / 2 if k else 0.0
+        lim_hi = (b + ws[k + 1][0]) / 2 if k + 1 < len(ws) else total_s
+        na, nb = a, b
+        step = REFINE_FRAME
+        t = a
+        while t - step >= max(a - pre, lim_lo):
+            q = _frame_levels(x_src, t - step, t, sr, frame=step)
+            if q.size == 0 or q[0] < thr:
+                break
+            t -= step
+            na = t
+        t = b
+        while t + step <= min(b + post, lim_hi):
+            q = _frame_levels(x_src, t, t + step, sr, frame=step)
+            if q.size == 0 or q[0] < thr:
+                break
+            t += step
+            nb = t
+        out.append((na, nb))
+    return out
+
+
+def separation_capability() -> dict:
+    """v6.22: asl dialogni musiqa/effektdan ajratish imkoniyati (butunlay o'chirishdan OLDIN tekshiriladi). demucs bo'lsa — 'stem' (vokalsiz fon),
+    aks holda 'gate' (oyna ichida nutq polosasini pasaytirish; fon musiqa oyna tashqarisida o'zgarmaydi), stereo markaz-yon (mid/side) cheklangan."""
+    import importlib.util
+    use = os.getenv("USE_DEMUCS")
+    has = use == "1" or (use != "0" and importlib.util.find_spec("demucs") is not None)
+    return {"demucs": bool(has), "method": "stem" if has else "gate",
+            "note": ("demucs mavjud: vokalsiz fon ishlatiladi" if has else "demucs o'rnatilmagan: nutq polosasi dublyaj oynalarida pasaytiriladi (musiqaning nutq polosasi ham oynada pasayadi)")}
+
+
 def make_gated_bg(video: str, windows: list[tuple[float, float]], out: str, wd: Path, total_s: float, db: float = -30.0, side: float = 0.35,
-                  runner=None, align: str = "") -> str | None:
+                  runner=None, align: str = "", hi_db: float | None = None, refine: bool = True, wideband: bool = False) -> str | None:
     """Asl audio -> 'nutq darvozasi' qo'llangan 48k stereo WAV (musiqa/effekt oyna tashqarisida o'zgarmaydi). Xato -> None (eski usulga qaytiladi).
-    v6.17: `align` (align_filter) — asl audio T-vaqtga (video boshiga) tekislanadi, shunda maska (T-vaqt) va audio bir vaqt chizig'ida bo'ladi."""
+    v6.17: `align` (align_filter) — asl audio T-vaqtga (video boshiga) tekislanadi, shunda maska (T-vaqt) va audio bir vaqt chizig'ida bo'ladi.
+    v6.22: (1) oyna chegaralari asl nutq faolligi bo'yicha kengaytiriladi (`refine_windows`); (2) >4.2 kHz polosa (sibilant/artikulyatsiya) endi
+    ALOHIDA, chuqurroq so'ndiriladi (`hi_db`, standart -18 dB; ilgari faqat ~ -9 dB edi -> inglizcha 's/sh/t' izlari eshitilardi)."""
     run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True, timeout=1800))
     wd = Path(wd)
     try:
         wins = merge_windows(windows, total_s)
         if not wins:
             return None
+        if refine:
+            try:
+                x_src = decode_mono_aligned(video, align, total_s, runner=runner)
+                wins = merge_windows_raw(refine_windows(x_src, wins, total_s), total_s)
+            except Exception as e:  # noqa: BLE001
+                log.warning("gate oynalarini aniqlashtirib bo'lmadi (asl oynalar): %s", type(e).__name__)
         g_mid = 10 ** (db / 20.0)
-        m1, m2 = wd / "gate_mid.wav", wd / "gate_side.wav"
+        g_hi = 10 ** ((hi_db if hi_db is not None else max(db, -18.0)) / 20.0)
+        g_hi = min(g_hi, max(side, g_mid))          # hi polosa hech qachon lo polosadan kuchsizroq so'ndirilmaydi
+        m1, m2, m3 = wd / "gate_mid.wav", wd / "gate_side.wav", wd / "gate_hi.wav"
         write_wav(m1, gate_mask(wins, total_s, g_mid), 16000, channels=2)
         write_wav(m2, gate_mask(wins, total_s, max(side, g_mid)), 16000, channels=2)
+        write_wav(m3, gate_mask(wins, total_s, g_hi), 16000, channels=2)
         fmt = "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo"
         fc = (f"[0:a]{align}{fmt},acrossover=split=100 4200[lo][mid][hi];"
-              f"[1:a]{fmt}[mm];[2:a]{fmt},asplit=2[sa][sb];"
+              f"[1:a]{fmt}[mm];[2:a]{fmt}[sa];[3:a]{fmt}[sb];"
               "[mid][mm]amultiply[midg];[lo][sa]amultiply[log];[hi][sb]amultiply[hig];"
               "[log][midg][hig]amix=inputs=3:duration=first:normalize=0[a]")
-        run(["ffmpeg", "-y", "-i", video, "-i", str(m1), "-i", str(m2), "-filter_complex", fc, "-map", "[a]", "-t", f"{total_s + 0.1:.3f}", "-c:a", "pcm_s16le", out])
+        ok = False
+        if not wideband:
+            try:
+                run(["ffmpeg", "-y", "-i", video, "-i", str(m1), "-i", str(m2), "-i", str(m3), "-filter_complex", fc, "-map", "[a]", "-t", f"{total_s + 0.1:.3f}", "-c:a", "pcm_s16le", out])
+                ok = Path(out).exists() and Path(out).stat().st_size > 1000
+            except Exception as e:  # noqa: BLE001
+                log.warning("3 polosali darvoza ishlamadi (acrossover/amultiply yo'q bo'lishi mumkin) -> keng polosali darvoza: %s", type(e).__name__)
+        if not ok:        # v6.22 2-daraja: polosalarga bo'lmasdan butun spektr oyna ichida g_mid gacha pasaytiriladi (musiqa ham pasayadi, lekin asl nutq QOLMAYDI)
+            write_wav(m1, gate_mask(wins, total_s, g_mid), 16000, channels=2)
+            fc2 = f"[0:a]{align}{fmt}[o];[1:a]{fmt}[mm];[o][mm]amultiply[a]"
+            run(["ffmpeg", "-y", "-i", video, "-i", str(m1), "-filter_complex", fc2, "-map", "[a]", "-t", f"{total_s + 0.1:.3f}", "-c:a", "pcm_s16le", out])
         return out if Path(out).exists() and Path(out).stat().st_size > 1000 else None
     except Exception as e:  # noqa: BLE001
         log.warning("nutq darvozasi qurilmadi (eski usul): %s", type(e).__name__)
         return None
+
+
+def merge_windows_raw(wins: list[tuple[float, float]], total_s: float) -> list[tuple[float, float]]:
+    """Allaqachon pad qo'llangan oynalarni (kengaytirilgan) faqat birlashtiradi (qayta pad YO'Q)."""
+    out: list[list[float]] = []
+    for a, b in sorted((max(0.0, a), min(total_s, b)) for a, b in wins if b > a):
+        if out and a <= out[-1][1] + 0.05:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def decode_mono_aligned(video: str, align: str, total_s: float, sr: int = 16000, runner=None) -> np.ndarray:
+    """Asl audio (T-vaqtga tekislangan) mono sr Hz — oyna kengaytirish uchun."""
+    run = runner or (lambda cmd: subprocess.run(cmd, check=True, capture_output=True, timeout=600))
+    af = f"{align}aresample={sr},aformat=channel_layouts=mono"
+    r = run(["ffmpeg", "-v", "error", "-i", video, "-vn", "-af", af, "-t", f"{total_s + 0.1:.3f}", "-f", "s16le", "-"])
+    return np.frombuffer(r.stdout, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def decode_mono(path: str, sr: int = 16000, runner=None) -> np.ndarray:

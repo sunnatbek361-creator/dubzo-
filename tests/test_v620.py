@@ -86,11 +86,13 @@ class Avatar(unittest.TestCase):
         store = {}
         tts_bridge.db.get_setting = lambda k: store.get(k)
         self.assertEqual(tts_bridge.voice_bind_scope("series:5"), "series:5")
-        self.assertEqual(tts_bridge.voice_bind_scope(""), "avatar:default")
+        # v6.22: avatar doirasi HAR VIDEO uchun alohida (videolar aro bog'lama oqib o'tmasin)
+        self.assertEqual(tts_bridge.voice_bind_scope("", "vid1"), "avatar:vid1")
+        self.assertEqual(tts_bridge.voice_bind_scope("", ""), "")
         store["voice_avatar_scope"] = "off"
-        self.assertEqual(tts_bridge.voice_bind_scope(""), "")
+        self.assertEqual(tts_bridge.voice_bind_scope("", "vid1"), "")
         store["voice_avatar_scope"] = "avatar:x"
-        self.assertEqual(tts_bridge.voice_bind_scope(""), "avatar:x")
+        self.assertEqual(tts_bridge.voice_bind_scope("", "vid1"), "avatar:vid1")
 
     def test_setting_registered(self):
         import config

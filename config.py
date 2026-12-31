@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-VERSION = "6.21"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
+VERSION = "6.22"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
 
 
 def _load_env():
@@ -52,7 +52,7 @@ DEFAULTS = {
     "qa_gate": "strict",              # v6.12: strict = barcha dialoglar hisobga olinmaguncha video TAYYOR emas | warn = TTS xatosi/siyosat bo'yicha dublyajsizlar bilan ham tayyor (hisobotda). Hisobga olinmagan/admin kutayotgan/til noaniq — warn'da ham o'tmaydi
     "tr_llm_retries": "3", "tr_retry_backoff": "0.5",   # v6.13: LLM tarjima vaqtincha xatosida eksponensial kutish bilan qayta urinish
     "emotion_mode": "detect", "emotion_max_rate": "12", "emotion_max_pitch": "8",   # v6.14: off | detect | apply
-    "speech_gate": "1", "speech_gate_db": "-30",   # v6.12: asl nutq FAQAT dublyaj qilingan segment oynalarida bostiriladi (musiqa/effekt oyna tashqarisida saqlanadi)
+    "speech_gate": "1", "speech_gate_db": "-30", "speech_gate_hi_db": "-18", "speech_gate_refine": "1", "orig_leak_max_db": "-18",   # v6.12: asl nutq FAQAT dublyaj qilingan segment oynalarida bostiriladi (musiqa/effekt oyna tashqarisida saqlanadi)
     "mixer_v2": "1",                  # v6.12: har klip o'z vaqt kodida (kumulyativ siljishsiz), overlap aralashtiriladi
     "qa_source_tol_pct": "10",        # v6.16: ovoz/subtitr zid yoki ishonchsiz segmentlar ulushi shundan oshmasa video to'xtatilmaydi (ular dublyajsiz, hisobotda); 0 = har biri to'xtatadi
     "tr_parallel": "3",               # v6.16: bir vaqtda parallel tarjima chunklari (1 = eski ketma-ket; Groq limitiga qarab)
@@ -93,7 +93,7 @@ EDITABLE = {"mode", "ref_days", "ref_max", "daily_limit", "max_minutes", "whispe
             "azure_translator_key", "azure_translator_region",
             "welcome_uz", "welcome_ru",
             "adsgram_block_id", "backup_channel_id", "backup_enabled", "webapp_url", "public_url", "auto_tunnel",
-            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "voice_avatar_scope", "gemini_gender_cooldown_s", "bot_ads_on", "bot_ads", "bot_ad_cooldown_min", "bot_ad_daily_cap", "ad_allow_http", "ad_raw_html", "ad_domains", "ad_block_words", "max_active_per_user", "csp_mode", "bot_rl_per_min", "rl_user_per_min", "rl_ip_per_min", "auth_max_age_s", "admin_auth_max_age_s", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review", "gemini_deadline_s", "gemini_timeout_s", "gemini_brief_min_lines", "gemini_voice_deadline_s", "gemini_voice_timeout_s", "gender_parallel", "yt_enabled", "stt_workers",
+            "video_delivery", "store_compress", "backup_protect", "gate_on", "gate_channel", "gate_methods", "sponsor_skip_after", "qc_enabled", "tr_cache", "tr_qa", "clip_norm", "gender_policy", "char_match_policy", "cross_video_policy", "profile_cache", "profile_workers", "qa_gate", "emotion_mode", "emotion_max_rate", "emotion_max_pitch", "tr_llm_retries", "tr_retry_backoff", "speech_gate", "speech_gate_db", "speech_gate_hi_db", "speech_gate_refine", "orig_leak_max_db", "mixer_v2", "stt_robust", "stt_norm", "qa_source_tol_pct", "tr_parallel", "sub_mode", "sub_ocr", "sub_ocr_langs", "sub_ocr_budget_s", "admin_review", "admin_review_timeout_h", "src_langs", "tts_uncertain_policy", "tts_verify", "voice_avatar_scope", "gemini_gender_cooldown_s", "bot_ads_on", "bot_ads", "bot_ad_cooldown_min", "bot_ad_daily_cap", "ad_allow_http", "ad_raw_html", "ad_domains", "ad_block_words", "max_active_per_user", "csp_mode", "bot_rl_per_min", "rl_user_per_min", "rl_ip_per_min", "auth_max_age_s", "admin_auth_max_age_s", "dub_workers", "translator_order", "dub_access", "bg_level", "bg_method", "gemini_gender", "gemini_models", "gemini_review", "gemini_deadline_s", "gemini_timeout_s", "gemini_brief_min_lines", "gemini_voice_deadline_s", "gemini_voice_timeout_s", "gender_parallel", "yt_enabled", "stt_workers",
             "stt_order", "stage_checkpoints", "global_daily_cap", "daily_cap_admin_exempt", "dyn_concurrency", "min_free_mb", "cloudflare_enabled", "cloudflare_ai_model", "cloudflare_stt_model", "cloudflare_mt_model", "cloudflare_stt_chunk"}
 SECRETS = {"groq_api_key", "elevenlabs_api_key", "azure_translator_key"}
 
@@ -352,6 +352,14 @@ def clean_setting(key: str, value: str) -> str:
         raise ValueError("qa_gate: strict | warn")
     if k in ("speech_gate", "mixer_v2", "stt_robust", "stt_norm", "admin_review") and v not in ("0", "1"):
         raise ValueError(f"{k}: 0 | 1")
+    if k in ("speech_gate_hi_db", "orig_leak_max_db"):
+        try:
+            if not -60.0 <= float(v) <= -3.0:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{k}: -60 dan -3 gacha (dB)") from None
+    if k == "speech_gate_refine" and v not in ("0", "1"):
+        raise ValueError("speech_gate_refine: 0 | 1")
     if k == "speech_gate_db":
         try:
             if not -60.0 <= float(v) <= -6.0:

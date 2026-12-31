@@ -185,6 +185,7 @@ def _verify_output(scope, lines, infos, res, paths):
 class PathList(list):
     """v6.12: audio yo'llari + bitta qatorni QAYTA sintez qilish (`retry(i, k)`): xarakter/ovoz rejasi qayta hal qilinmaydi (bir xil infos/alias)."""
     retry = None
+    assignment = None            # v6.22: voiceassign.run natijasi
 
 
 def _admin_char_sync(scope, alias, infos, applied, video_id, episode):
@@ -217,17 +218,21 @@ def _admin_char_sync(scope, alias, infos, applied, video_id, episode):
     return out
 
 
-def voice_bind_scope(scope: str) -> str:
-    """v6.20: serial (series:N) bo'lmagan bitta videolar uchun ham ovoz bog'lamalari (spiker yorlig'i -> ovoz) saqlanishi uchun
-    alohida "avatar" doirasi. FAQAT ovoz bog'lamalari uchun — personaj/glossary/adminreview doirasiga ta'sir qilmaydi.
-    `voice_avatar_scope` sozlamasi bo'sh bo'lsa o'chiriladi (eski xatti-harakat)."""
+def voice_bind_scope(scope: str, video_id: str = "") -> str:
+    """v6.22: serial (series:N) bo'lmagan videolarda ovoz bog'lamalari (spiker yorlig'i -> ovoz) HAR VIDEO uchun alohida (`avatar:<video_id>`).
+    Eski (v6.20) umumiy `avatar:default` doirasi turli videolardagi bir xil yorliqlarni (M_M1/F_F1) aralashtirib yuborardi: bitta videoda
+    tasdiqlangan jins/ovoz boshqa videoning spikeriga o'tib ketardi. Endi bog'lama faqat SHU video qayta/retry ishlaganda saqlanadi.
+    Serial doirasida personaj (c<id>) orqali — o'zgarmadi. video_id yo'q yoki `voice_avatar_scope`=off -> bog'lama saqlanmaydi."""
     if scope:
         return scope
     try:
         v = (db.get_setting("voice_avatar_scope") or "avatar:default").strip()
     except Exception:  # noqa: BLE001
         v = "avatar:default"
-    return "" if v.lower() in ("off", "none", "0", "-") else v
+    if v.lower() in ("off", "none", "0", "-") or not video_id:
+        return ""
+    base = v.split(":", 1)[0] or "avatar"
+    return f"{base}:{video_id}"
 
 
 def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd: Path, scope: str = "", timbres=None, embeds=None, episode=0, verdicts=None, vprofile=None,
@@ -278,7 +283,7 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
         _v611_voice_policy(scope, mgr, alias, infos)
 
     _admin_char_sync(scope, alias, infos, admin_applied, video_id, episode)
-    bind_scope = voice_bind_scope(scope)            # v6.20: yagona video uchun ham ovoz avatari (bog'lama) saqlanadi
+    bind_scope = voice_bind_scope(scope, video_id)  # v6.22: yagona video uchun ham ovoz bog'lamasi — FAQAT shu video doirasida
     res = asyncio.run(mgr.synthesize_script(lines, infos, bind_scope, Path(wd) / "tts", target))
     paths = PathList([None] * len(texts))
 
@@ -299,6 +304,15 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
     except Exception:
         pass
     _sync_characters(scope, alias, res.plan)
+    try:                                                   # v6.22: personaj/jins/ovoz tayinlash validatsiyasi (yozuvlar workdir/voice_assignment.json)
+        import voiceassign
+        paths.assignment = voiceassign.run(video_id, infos, res.plan, lines, alias, admin_applied, wd)
+        if not paths.assignment["ok"]:
+            log.error("OVOZ TAYINLASH XATOLARI: %s", paths.assignment["errors"])
+        for w in paths.assignment["warnings"]:
+            log.warning("ovoz tayinlash: %s", w)
+    except Exception:  # noqa: BLE001
+        log.warning("ovoz tayinlash tekshiruvi ishlamadi", exc_info=True)
     _verify_output(scope, lines, infos, res, paths)
     log.info("TTS reja: %s | fallback=%d xato=%d/%d", {s: v.ref for s, v in res.plan.items()},
              res.fallbacks, res.failed, len(lines))

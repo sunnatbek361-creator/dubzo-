@@ -51,3 +51,11 @@ Yangi sozlamalar (`/set` yoki Mini App admin): `bot_ads` (JSON; Mini App admin p
 Telegram'ning rasmiy reklamasi (Sponsored Messages) Bot API orqali boshqarilmaydi — u Telegram mijozlarida ko'rsatiladi; bu modul faqat o'z reklamalaringiz uchun.
 Eslatma: avval `ad_slots` da `html` tarmog'i bilan saqlangan reklamalar endi tashlab yuboriladi (xavfsizlik); ularni `text`/`image` ga o'tkazing.
 Rate limit xotirada (bitta replika uchun). Railway'da `public_url` https bo'lsa bot reklama bosishlari `/r/<token>` orqali sanaladi.
+
+### v6.22 (gender izolyatsiyasi + asl ovozni almashtirish)
+Zip ichidagi fayllarni repo ILDIZIGA chiqaring; startup logida `DUBZO v6.22 ishga tushdi` ko'rinishi shart.
+Ovoz bog'lamalari (`voice_avatar_scope`) endi HAR VIDEO uchun alohida (`avatar:<video_id>`): bir videodagi `M_M1`/`F_F1` jinsi/ovozi boshqa videoga o'tmaydi. Admin jinsi eski avto-tasdiqlangan bog'lamadan USTUN.
+Har dublyajda `<workdir>/voice_assignment.json` (character_id, gender+manba, dub_voice_id, provider, tts_config) yoziladi va validatsiya qilinadi (xato bo'lsa yakuniy tekshiruv "ovoz tayinlash xatolari" bilan yumshoq rad etadi).
+Yangi sozlamalar: `speech_gate_hi_db` (-18; >4.2 kHz polosa), `speech_gate_refine` (1; STT chegarasini asl nutq faolligi bo'yicha kengaytirish), `orig_leak_max_db` (-18; yakuniy tekshiruvda asl nutq qoldig'i chegarasi).
+Yakuniy tekshiruv endi asl nutq qoldig'ini HAQIQIY audio tahlili bilan o'lchaydi (`orig_leak`, `original_tilda_qolgan`); qoldiq topilsa bir marta chuqurroq (-45 dB, keng polosali) darvoza bilan qayta miks qilinadi (`ledger.meta.leak_remux`).
+Aniqlik chegarasi: ~-14 dB va undan baland qoldiq ANIQLANADI; undan past qoldiq o'lchov shovqinidan ajralmaydi (status `NOT_MEASURABLE` yoki PASS aniqlik chegarasi ichida). demucs o'rnatilmagan bo'lsa fon "gate" usulida (nutq polosasi oynada pasaytiriladi).

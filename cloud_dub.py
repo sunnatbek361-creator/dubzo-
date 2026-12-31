@@ -1366,6 +1366,9 @@ def build_track(starts: list[float], clips: list[Path], total_s: float, out: str
             _write_silence(w, total - cursor)
 
 
+LAST_MIX: dict = {}          # v6.22: oxirgi mux qaysi fon usulini ishlatgani (stem|gate|keep)
+
+
 def _demucs_stem(video: str, wd: Path) -> str | None:
     use_demucs = os.getenv("USE_DEMUCS")
     if use_demucs == "1" or (use_demucs != "0" and importlib.util.find_spec("demucs") is not None):
@@ -1468,6 +1471,7 @@ def mux(
     gate_windows: list | None = None,
     total_s: float = 0.0,
     a_start: float | None = None,
+    gate_boost: bool = False,
 ):
     """Dublyaj treki va vokalsiz fon ovozini videoga yig'adi. v6.17 vaqt chizig'i qoidasi (original video — yagona reference):
     * T=0 — birinchi video kadr (PTS=v_start). Dublyaj treki, STT vaqtlari va asl audio (align_filter bilan) T-vaqtda.
@@ -1504,8 +1508,20 @@ def mux(
                 _db = float(cfg.get("speech_gate_db") or -30)
             except ValueError:
                 _db = -30.0
-            bg_stem = mixer.make_gated_bg(video, gate_windows, str(Path(wd) / "gated_bg.wav"), Path(wd), total, db=_db, align=align)
+            try:
+                _hi = float(cfg.get("speech_gate_hi_db") or -18)
+            except ValueError:
+                _hi = -18.0
+            if gate_boost:                       # v6.22: yakuniy tekshiruv asl nutq qolganini topdi -> chuqurroq (-45 dB), keng polosali darvoza bilan qayta miks
+                _db, _hi = min(_db, -45.0), -30.0
+            bg_stem = mixer.make_gated_bg(video, gate_windows, str(Path(wd) / "gated_bg.wav"), Path(wd), total, db=_db, align=align, hi_db=_hi,
+                                          refine=(cfg.get("speech_gate_refine") or "1") != "0", wideband=gate_boost)
             stem_aligned = bg_stem is not None
+            LAST_MIX["bg"] = "gate" if bg_stem else "keep"
+        else:
+            LAST_MIX["bg"] = "stem"
+        if bg_stem is None and LAST_MIX.get("bg") == "keep":
+            logging.warning("nutq darvozasi qurilmadi: ZAXIRA 'keep' yo'li — asl nutq fon darajasida QOLADI (yakuniy tekshiruv buni o'lchaydi)")
         if bg_stem is None:
             orig_wav = str(Path(wd) / "orig_T.wav")
             run(["ffmpeg", "-y", "-i", video, "-vn", "-af", f"{align}aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo",
@@ -1857,6 +1873,9 @@ def _dub_impl(
     except Exception:
         logging.exception("TTSManager ishlamadi — eski TTS yo'liga o'tildi")
         mp3s = None
+    _va = getattr(mp3s, "assignment", None) if mp3s is not None else None      # v6.22: personaj/jins/ovoz tayinlash validatsiyasi
+    if _va:
+        ledger.meta["voice_assignment"] = {k: _va[k] for k in ("ok", "errors", "warnings", "characters")}
     if mp3s is None:
         # 1. Agar ElevenLabs API kaliti bo'lsa — har bir personaj ovozini klonlab eleven_v3 da gapirtiramiz
         mp3s = asyncio.run(_elevenlabs_tts_all(
@@ -1955,6 +1974,18 @@ def _dub_impl(
         _order = sorted(clips_d)
         build_track([segments[i][0] for i in _order], [clips_d[i] for i in _order], total_s, track)
     _gate_win = dubflow.dub_windows(ledger) if (cfg.get("speech_gate") or "1") != "0" else []
+    _placed = {r["idx"]: r for r in (_mr if _built else []) if r.get("ok")}       # v6.22: haqiqiy joylashgan TTS oraliqlari
+    if _gate_win and _placed:
+        _gate_win = _gate_win + [(r["start"], r["end"]) for r in _placed.values()]    # TTS klipi asl oynadan oshsa — oshgan qismi ostida ham asl nutq pasaytiriladi
+    _timing = {"clips": len(_placed), "max_delay": 0.0, "max_overrun": 0.0, "overrun_over_1s": 0}
+    for _sg in ledger.dialogs():
+        _r = _placed.get(_sg.idx)
+        if _r and _sg.final == "dubbed":
+            _ov = max(0.0, _r["end"] - _sg.end)
+            _timing["max_overrun"] = round(max(_timing["max_overrun"], _ov), 3)
+            _timing["max_delay"] = round(max(_timing["max_delay"], float(_r.get("delay") or 0.0)), 3)
+            _timing["overrun_over_1s"] += 1 if _ov > 1.0 else 0
+    ledger.meta["tts_timing"] = _timing
     perf.mark("mux")
     _t_mx = time.perf_counter()
     mux(
@@ -1971,7 +2002,23 @@ def _dub_impl(
     import qc
     _strict = (cfg.get("qa_gate") or "strict").lower() == "strict"
     _sum = ledger.summary()
-    _fv = finalcheck.validate(video_src, out_path, windows=dubflow.dub_windows(ledger), summary=_sum, mode=mode)
+    _fv = finalcheck.validate(video_src, out_path, windows=dubflow.dub_windows(ledger), summary=_sum, mode=mode, voice_report=ledger.meta.get("voice_assignment"), ledger=ledger,
+                             placed_idx=set(_placed) if _built else None, timing=_timing)
+    _lk = (_fv.metrics.get("orig_leak") or {})
+    if _lk.get("status") == "FAIL" and _gate_win and mode == "bg":                # v6.22: o'z-o'zini tuzatish — bir marta chuqurroq darvoza bilan qayta miks
+        logging.warning("asl nutq qoldig'i topildi (%s oyna) -> chuqur darvoza bilan qayta miks", _lk.get("original_tilda_qolgan"))
+        try:
+            mux(video, track, out_path, mode, orig_audio=media["has_a"], v_start=media["v_start"], a_start=media["a_start"], has_stereo_side=has_stereo_side,
+                side_ratio=side_ratio, wd=wd, gate_windows=_gate_win + [(float(a_), float(b_)) for a_, b_ in (_lk.get("leaky_spans") or [])],
+                total_s=total_s, gate_boost=True)      # leaky_spans: asl nutq qolgan aniq bo'laklar ham darvozaga qo'shiladi (oyna chegarasi yetmagan joylar)
+            _fv2 = finalcheck.validate(video_src, out_path, windows=dubflow.dub_windows(ledger), summary=_sum, mode=mode, voice_report=ledger.meta.get("voice_assignment"),
+                                       ledger=ledger, placed_idx=set(_placed) if _built else None, timing=_timing)
+            ledger.meta["leak_remux"] = {"before": _lk.get("original_tilda_qolgan"), "after": (_fv2.metrics.get("orig_leak") or {}).get("original_tilda_qolgan"),
+                                         "status_after": (_fv2.metrics.get("orig_leak") or {}).get("status")}
+            _fv = _fv2
+        except Exception:  # noqa: BLE001
+            logging.warning("qayta miks ishlamadi", exc_info=True)
+    ledger.meta["bg_mix"] = {**LAST_MIX, "separation": __import__("mixer").separation_capability()}
     ledger.meta["final_check"] = {"ok": _fv.ok, "problems": _fv.problems, "soft": _fv.soft, "metrics": _fv.metrics}
     ledger.meta["verify"] = {"ok": _fv.ok and not _fv.soft, "av_diff": _fv.metrics.get("av_end_diff"), "problems": _fv.problems + _fv.soft,
                              "empty_windows": _fv.metrics.get("empty_windows", [])}      # eski kalit (testlar/hisobotlar) — endi paket PTS bo'yicha, chegara 0.10 s
