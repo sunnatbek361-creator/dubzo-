@@ -84,3 +84,7 @@ NOT VERIFIED: haqiqiy Telegram WebView'da CSP ta'siri va uchinchi tomon reklama 
 - Haqiqiy videoda (30.4 s, 6 nutq bloki; STT chegarasi sun'iy 0.15/0.25 s kesilgan): v6.21 darvozasi oyna chetlarida asl nutqni -4...-14 dB da qoldirardi; v6.22 ko'p chetni -28...-31 dB ga tushiradi (2 ta dum -5/-13 dB da qoladi: nutq so'nayotgan joy). Oyna o'zagi -30 dB.
 - Ochiq (NOT VERIFIED): haqiqiy STT vaqt belgilari, haqiqiy TTS ovozi, haqiqiy nutqda gender/diarizatsiya aniqligi, demucs bilan stem ajratish (sandboxda yo'q). Dublyaj sintetik bo'lgani uchun yakuniy "original_tilda_qolgan=0" faqat shu o'lchov sharoitida (aniqlik chegarasigacha) tasdiqlangan.
 - Boshqa haqiqiy videolar (`scripts/real_leak_v622.py`; ASL audio haqiqiy, dublyaj SINTETIK, oynalar energiya VAD, STT chegarasi QATTIQ sun'iy kesilgan 0.30/0.50 s — eng yomon holat): `plain.mp4` (133 s, 34 oyna) qolgan oyna: v6.21=12, v6.22=6, o'z-o'zini tuzatish (qolgan bo'laklarni darvozaga qo'shib chuqur qayta miks)=1, darvozasiz 'keep'=17. `in.mp4` (61 s): 1 -> 1 -> 0. Ya'ni qattiq kesilgan chegarada ham 100% emas: 1 oyna qoladi (hisobotda FAIL ko'rinadi, PASS deb ko'rsatilmaydi).
+
+
+## v6.23 (g17_identity_security_ads_v623)
+tests/test_v623_ads.py (reklama v2 + eski reklamalarni saqlash + haqiqiy Chromium), test_v623_identity.py (doimiy ovoz, 1–7 va 10-sinov, kalibrlash skripti), test_v623_security.py (marshrut skaneri, 8–9-sinov), test_v623_perf.py, test_v623_datadir.py (Railway/Render/lokal avtomatik papka). Natijalar: quyida/yakuniy xabarda. SINTETIK testlar haqiqiy aniqlik emas.

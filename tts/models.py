@@ -67,3 +67,4 @@ class ScriptResult:
     fallbacks: int = 0
     failed: int = 0
     notes: list = field(default_factory=list)
+    events: list = field(default_factory=list)   # v6.23: doimiy ovoz voqealari (selected/provider_unavailable/needs_review/admin_change)

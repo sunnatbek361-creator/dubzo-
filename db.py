@@ -3,6 +3,12 @@ import sqlite3
 import threading
 import time
 
+try:
+    import datadir
+    datadir.setup()          # v6.23: baza/storage papkalari Railway/Render/lokalda avtomatik yaratiladi
+except Exception:  # noqa: BLE001
+    pass
+
 _lock = threading.Lock()
 DB_PATH = os.getenv("DB_PATH", "dubzo.db")
 _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
@@ -56,6 +62,10 @@ CREATE TABLE IF NOT EXISTS ad_stats(
 CREATE TABLE IF NOT EXISTS bot_ad_seen(
   uid INTEGER, placement TEXT, last_ts INTEGER DEFAULT 0, day TEXT DEFAULT '', n_day INTEGER DEFAULT 0, last_ad TEXT DEFAULT '',
   PRIMARY KEY(uid, placement));
+CREATE TABLE IF NOT EXISTS mini_ad_seen(
+  uid INTEGER, placement TEXT, last_ts INTEGER DEFAULT 0, day TEXT DEFAULT '', n_day INTEGER DEFAULT 0, PRIMARY KEY(uid, placement));
+CREATE TABLE IF NOT EXISTS ad_cfg_backups(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, actor INTEGER DEFAULT 0, reason TEXT DEFAULT '', snapshot TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS pay_seen(charge_id TEXT PRIMARY KEY, uid INTEGER, days INTEGER, amount INTEGER, ts INTEGER);
 CREATE TABLE IF NOT EXISTS tts_usage(
   day TEXT, provider TEXT, ok INTEGER DEFAULT 0, fail INTEGER DEFAULT 0, chars INTEGER DEFAULT 0,
@@ -681,3 +691,30 @@ def pay_claim(charge_id: str, uid: int, days: int, amount: int) -> bool:
 def user_info(uid: int):
     r = _x("SELECT id,lang,premium_until FROM users WHERE id=?", (uid,), "one")
     return dict(r) if r else None
+
+
+# ---- v6.23: Mini App reklama (adplat): foydalanuvchi chastotasi + sozlama zaxirasi ----
+def mini_ad_get(uid: int, placement: str):
+    return _x("SELECT last_ts,day,n_day FROM mini_ad_seen WHERE uid=? AND placement=?", (uid, placement), "one")
+
+
+def mini_ad_mark(uid: int, placement: str, day: str, now: int):
+    r = mini_ad_get(uid, placement)
+    n = (int(r["n_day"]) + 1) if (r and r["day"] == day) else 1
+    _x("INSERT INTO mini_ad_seen(uid,placement,last_ts,day,n_day) VALUES(?,?,?,?,?) ON CONFLICT(uid,placement) DO UPDATE SET last_ts=?, day=?, n_day=?",
+       (uid, placement[:24], now, day, n, now, day, n))
+
+
+def ad_backup_add(actor: int, reason: str, snapshot: str) -> int:
+    _x("INSERT INTO ad_cfg_backups(ts,actor,reason,snapshot) VALUES(?,?,?,?)", (int(time.time()), int(actor or 0), reason[:80], snapshot))
+    r = _x("SELECT MAX(id) AS i FROM ad_cfg_backups", (), "one")
+    _x("DELETE FROM ad_cfg_backups WHERE id NOT IN (SELECT id FROM ad_cfg_backups ORDER BY id DESC LIMIT 50)")
+    return int(r["i"])
+
+
+def ad_backup_list(limit: int = 20):
+    return _x("SELECT id,ts,actor,reason,length(snapshot) AS size FROM ad_cfg_backups ORDER BY id DESC LIMIT ?", (int(limit),), "all")
+
+
+def ad_backup_get(bid: int):
+    return _x("SELECT id,ts,actor,reason,snapshot FROM ad_cfg_backups WHERE id=?", (int(bid),), "one")

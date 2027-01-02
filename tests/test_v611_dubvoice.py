@@ -28,6 +28,10 @@ def plan(m, sp, i):
     return m.plan(SCOPE, {sp: i}, "uz", {sp: 100})[sp]
 
 
+def m_plan_scope(m, scope, sp, i):
+    return m.plan(scope, {sp: i}, "uz", {sp: 100})[sp]
+
+
 class ConfirmedVoiceKept(unittest.TestCase):
     def test_auto_verified_voice_survives_source_gender_change(self):
         b = MemoryBindings(); b.set(Binding(SCOPE, "c1", "edge:v_male1", "male", 0.9, "auto_verified"))
@@ -41,9 +45,18 @@ class ConfirmedVoiceKept(unittest.TestCase):
             self.assertEqual(plan(mk([prov()], bindings=b), "c2", info("male"))[0].ref, "edge:v_female2", src)
 
     def test_unconfirmed_auto_binding_is_still_rebound_on_conflict(self):
-        b = MemoryBindings(); b.set(Binding(SCOPE, "c3", "edge:v_male1", "male", 0.5, "auto"))
-        c = plan(mk([prov()], bindings=b), "c3", info("female"))
+        # v6.23: serial personajida (series:<id> + c<id>) doimiy ovoz QAYTA TANLANMAYDI (NEEDS_REVIEW) — eski qayta-bog'lash faqat serialdan tashqari (avatar) doirada qoladi
+        b = MemoryBindings(); b.set(Binding("avatar:vid1", "c3", "edge:v_male1", "male", 0.5, "auto"))
+        c = m_plan_scope(mk([prov()], bindings=b), "avatar:vid1", "c3", info("female"))
         self.assertEqual(c[0].gender, "female")
+
+    def test_series_unconfirmed_binding_is_permanent_v623(self):
+        b = MemoryBindings(); b.set(Binding(SCOPE, "c3", "edge:v_male1", "male", 0.5, "auto"))
+        ev = []
+        c = mk([prov()], bindings=b).plan(SCOPE, {"c3": info("female")}, "uz", {"c3": 100}, events=ev)["c3"]
+        self.assertEqual(c[0].ref, "edge:v_male1")                                  # ovoz saqlandi
+        self.assertEqual(b.get(SCOPE, "c3").voice_ref, "edge:v_male1")
+        self.assertTrue(any(e["kind"] == "needs_review" for e in ev))              # zid dalil admin tekshiruviga
 
     def test_uncertain_new_character_does_not_get_old_voice(self):
         b = MemoryBindings(); b.set(Binding(SCOPE, "c4", "edge:v_male1", "male", 0.9, "auto_verified"))

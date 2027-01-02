@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-VERSION = "6.22"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
+VERSION = "6.23"      # Railway loglarida qaysi kod daraxti ishlayotganini ko'rsatadi (repo ildizi/ostki papka adashishini aniqlash uchun)
 
 
 def _load_env():

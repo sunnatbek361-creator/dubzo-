@@ -501,7 +501,7 @@ class RealVideo(unittest.TestCase):
 class Settings(unittest.TestCase):
     def test_new_settings(self):
         import config
-        self.assertEqual(config.VERSION, "6.22")
+        self.assertTrue(config.VERSION >= "6.22")
         for k in ("speech_gate_hi_db", "speech_gate_refine", "orig_leak_max_db"):
             self.assertIn(k, config.DEFAULTS); self.assertIn(k, config.EDITABLE)
         with self.assertRaises(ValueError):

@@ -59,3 +59,11 @@ Har dublyajda `<workdir>/voice_assignment.json` (character_id, gender+manba, dub
 Yangi sozlamalar: `speech_gate_hi_db` (-18; >4.2 kHz polosa), `speech_gate_refine` (1; STT chegarasini asl nutq faolligi bo'yicha kengaytirish), `orig_leak_max_db` (-18; yakuniy tekshiruvda asl nutq qoldig'i chegarasi).
 Yakuniy tekshiruv endi asl nutq qoldig'ini HAQIQIY audio tahlili bilan o'lchaydi (`orig_leak`, `original_tilda_qolgan`); qoldiq topilsa bir marta chuqurroq (-45 dB, keng polosali) darvoza bilan qayta miks qilinadi (`ledger.meta.leak_remux`).
 Aniqlik chegarasi: ~-14 dB va undan baland qoldiq ANIQLANADI; undan past qoldiq o'lchov shovqinidan ajralmaydi (status `NOT_MEASURABLE` yoki PASS aniqlik chegarasi ichida). demucs o'rnatilmagan bo'lsa fon "gate" usulida (nutq polosasi oynada pasaytiriladi).
+
+
+### v6.23 (doimiy personaj ovozi + reklama v2 + xavfsizlik)
+- **Baza/papkalar o'zi yaratiladi** (`datadir.py`): Railway (volume `RAILWAY_VOLUME_MOUNT_PATH` yoki `/data`), Render (`/var/data`), lokal. `DB_PATH`/`STORAGE_DIR`/`TTS_CACHE_DIR` berilgan bo'lsa o'zgarmaydi; berilmasa doimiy disk ichida belgilanadi; jadvallar `CREATE TABLE IF NOT EXISTS`; mavjud ma'lumot saqlanadi. Doimiy disk (volume) ulanmasa ma'lumot har deployda yo'qoladi.
+- **Render**: `render.yaml` (Docker, disk `/var/data`, `/health`), `Dockerfile` (ffmpeg, tesseract). BOT_TOKEN/ADMIN_IDS panelda kiritiladi.
+- Mini App reklama platformalari: Admin panel → «Mini App reklama platformalari (v2)». Eski reklama kodlari (Adsgram block ID, `ad_slots`, bot reklamasi) o'zgarmaydi; har o'zgarishdan oldin avtomatik zaxira (`ad_cfg_backups`), admin panelidan tiklash mumkin.
+- Yangi jadvallar/ustunlar avtomatik: `mini_ad_seen`, `ad_cfg_backups`, `character_profile_events`, `characters.{voice_model,created_episode,last_verified_episode,identity_confidence,identity_state,speaker_id}`.
+- Startup logida `DUBZO v6.23 ishga tushdi` ko'rinishi shart.

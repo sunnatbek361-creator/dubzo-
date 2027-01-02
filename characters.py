@@ -199,12 +199,17 @@ def _resolve_evidence(series_id: int, profiles: dict[str, Profile], episode: int
         p = profiles[label]
         dec = crossid.decide(p, rows, used, episode, p.ctx, list(out.values()), neural, p.visual)
         how = {crossid.MATCH: "MATCH", crossid.NEW: "yangi", crossid.UNCERTAIN: "noaniq"}[dec.kind]
+        import charprofile
         confirmed_variant = dec.kind == crossid.MATCH
+        strong = dec.kind == crossid.MATCH and dec.score >= charprofile.PROFILE_UPDATE_SCORE
         if dec.kind == crossid.MATCH:
             cid = dec.cid
             r = next(x for x in rows if x["character_id"] == cid)
             if r["admin_locked"]:
                 how = "qulflangan"
+            elif not strong and not r.get("approved_by_admin"):
+                how = "MATCH(kuchsiz)"            # v6.23: tasdiqlanmagan kuchsiz moslik doimiy profil markaziga YOZILMAYDI (faqat ko'rinish qayd etiladi)
+                confirmed_variant = False
             else:
                 w0, w1 = float(r["seconds"] or 0), max(p.seconds, 0.1)
                 tot = w0 + w1
@@ -240,6 +245,11 @@ def _resolve_evidence(series_id: int, profiles: dict[str, Profile], episode: int
                   (cid, series_id, int(episode or 0), label, p.seconds, p.f0, p.df, ed, how, int(time.time()), p.video_key, dec.kind,
                    json.dumps(dec.evidence, ensure_ascii=False)))
         except Exception:  # noqa: BLE001
+            pass
+        try:
+            charprofile.note_resolution(series_id, cid, label, episode, {crossid.MATCH: "MATCH", crossid.NEW: "NEW"}.get(dec.kind, "UNCERTAIN"), dec.score,
+                                        p.seconds, p.confidence, bool(r and r["admin_locked"]))
+        except Exception:  # noqa: BLE001  (profil yozilmasa ham dublyaj to'xtamaydi)
             pass
         out[label] = cid
     # kelgusi videolar uchun birga gaplashish tarixi (kontekst dalili)

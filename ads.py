@@ -92,6 +92,61 @@ def check_ad_text(*parts: str) -> None:
             raise ValueError(f"nomaqbul/yoshga mos bo'lmagan reklama so'zi: {w!r}")
 
 
+_HTML_OK = {"b": (), "i": (), "u": (), "em": (), "strong": (), "br": (), "p": (), "div": (), "span": (), "small": (), "h1": (), "h2": (), "h3": (), "h4": (),
+            "ul": (), "ol": (), "li": (), "a": ("href",), "img": ("src", "alt", "width", "height")}
+_HTML_DROP_CONTENT = {"script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript", "form", "textarea", "select", "button", "title", "head", "audio", "video"}
+
+
+def sanitize_html(html: str) -> str:
+    """v6.23: xom reklama HTML ni OQ RO'YXAT bo'yicha qayta quradi: skript/iframe/form/style/on* atributlari/javascript: havolalari YO'Q bo'ladi,
+    faqat https havola va rasm qoladi. (Mijozda ham skriptsiz sandbox iframe bor — bu ikkinchi himoya qatlami.)"""
+    from html import escape
+    from html.parser import HTMLParser
+
+    out: list[str] = []
+
+    class P(HTMLParser):
+        skip = 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag in _HTML_DROP_CONTENT:
+                self.skip += 1
+                return
+            if self.skip or tag not in _HTML_OK:
+                return
+            keep = []
+            for k, v in attrs:
+                if k not in _HTML_OK[tag]:
+                    continue
+                v = (v or "").strip()
+                if k in ("href", "src"):
+                    try:
+                        v = check_ad_url(v)
+                    except ValueError:
+                        continue                      # yaroqsiz havola/rasm manzili tashlanadi (teg o'zi xavfsiz qoladi)
+                keep.append(f' {k}="{escape(v, quote=True)}"')
+            if tag == "a":
+                keep.append(' rel="noopener noreferrer nofollow" target="_blank"')
+            if tag == "img" and not any(x.startswith(" src=") for x in keep):
+                return
+            out.append(f"<{tag}{''.join(keep)}>")
+
+        def handle_endtag(self, tag):
+            if tag in _HTML_DROP_CONTENT:
+                self.skip = max(0, self.skip - 1)
+            elif not self.skip and tag in _HTML_OK and tag not in ("br", "img"):
+                out.append(f"</{tag}>")
+
+        def handle_data(self, data):
+            if not self.skip:
+                out.append(escape(data))
+
+    p = P(convert_charrefs=True)
+    p.feed(html)
+    p.close()
+    return "".join(out).strip()
+
+
 def raw_html_allowed() -> bool:
     return _policy("ad_raw_html", "0") in ("1", "true", "on")
 
@@ -143,6 +198,9 @@ def validate_slot(d: dict) -> dict:
         if not html.strip() or len(html) > 20000:
             raise ValueError(f"{sid}: html bo'sh yoki 20000 belgidan uzun")
         check_ad_text(html)
+        html = sanitize_html(html)            # v6.23: oq ro'yxat bo'yicha tozalash (skript/iframe/on*/javascript: olib tashlanadi)
+        if not html:
+            raise ValueError(f"{sid}: html sanitizatsiyadan keyin bo'sh qoldi")
         s["html"] = html
     elif net == "text":
         title, body, cta = str(d.get("title") or "")[:60], str(d.get("text") or "")[:300], str(d.get("cta") or "")[:24]

@@ -1,0 +1,20 @@
+# Render Blueprint (v6.23). Baza va papkalar ilova ishga tushganda O'ZI yaratiladi (datadir.py). Sirlar (sync: false) Render panelida kiritiladi — repoga yozilmaydi.
+services:
+  - type: web
+    name: dubzo
+    runtime: docker
+    plan: starter            # doimiy disk (persistent disk) pullik rejada; bepul rejada ma'lumot har deployda yo'qoladi
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: dubzo-data
+      mountPath: /var/data   # datadir.py avtomatik topadi: DB=/var/data/dubzo.db, STORAGE_DIR=/var/data/storage
+      sizeGB: 5
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      # Ixtiyoriy (provayder kalitlari /importkeys yoki shu yerda): ELEVENLABS_API_KEY, VOICELAB_API_KEY, GAPI_API_KEY, GEMINI_API_KEY ...

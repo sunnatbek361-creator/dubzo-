@@ -70,6 +70,11 @@ nav button{flex:1;border:0;border-radius:0;background:none;padding:14px;color:va
 #sp .sx-box iframe,#sp .sx-box img{width:100%;height:100%;border:0;object-fit:contain;background:#000}
 #sp .sx-bar{display:flex;gap:8px;align-items:center;padding:10px;color:var(--mut);font-size:13px}
 #sp .sx-bar span{flex:1}#sp .sx-bar button{padding:10px 16px;border-radius:12px;border:0;background:var(--gold);color:#17120a;font-weight:600}
+.adpl{padding:0 14px}.adpl .bx{margin:8px 0}.bx video{width:100%;display:block;max-height:220px;object-fit:cover}
+#plad{flex:none;max-height:64px;overflow:hidden;background:#000;padding:0 8px}#plad:empty{display:none}#plad .bx{margin:2px 0;border-radius:8px}#plad .bx img{max-height:56px;object-fit:cover}#plad .adt img{width:40px;height:40px}#plad .adt{padding:4px}#plad .adb p{display:none}
+#pl #plad video{position:static;inset:auto;height:auto;max-height:56px}
+.srch{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:15px}
+.apt{width:100%;border-collapse:collapse;font-size:12px}.apt td,.apt th{padding:3px 2px;text-align:left;border-bottom:1px solid var(--line)}.apt input[type=number]{width:46px}
 #bn{padding:0 14px}#bn .bx{border-radius:14px;overflow:hidden;margin:8px 0;background:var(--card)}
 #bn .bx img{width:100%;display:block}#bn .bx iframe{width:100%;height:110px;border:0}
 /* yuklab olish/belgilash/nusxalashni qiyinlashtirish (to'liq himoya emas) */
@@ -84,9 +89,10 @@ video::-internal-media-controls-download-button{display:none}video::-webkit-medi
 <header><h1>Dub<span class="gold">zo</span></h1><button id="hb" onclick="goHome()" aria-label="home" style="flex:0;padding:6px 12px;margin-left:8px">🏠</button>
   <select id="ui"><option value="uz">O'zbekcha</option><option value="ru">Русский</option></select></header>
 <main id="v"></main>
-<nav><button id="n1" class="on" onclick="home()"></button><button id="n2" onclick="premium()"></button><button id="n3" style="display:none" onclick="admin()">🛠 Admin</button></nav>
+<nav><button id="n1" class="on" onclick="home()"></button><button id="n2" onclick="premium()"></button><button id="n4" onclick="profile()"></button><button id="n3" style="display:none" onclick="admin()">🛠 Admin</button></nav>
 <div id="sp"><div class="sx-box" id="sx_body"></div><div class="sx-bar"><span id="sx_t"></span><button id="sx_skip" style="display:none"></button></div></div>
 <div id="pl"><div id="wm"></div>
+  <div id="plad"></div>
   <div id="stage"><video id="vid" playsinline webkit-playsinline preload="auto" controlsList="nodownload noremoteplayback" disablepictureinpicture disableremoteplayback></video>
     <div id="bigp">▶</div>
     <div id="endc"><div><b id="endt"></b><button id="endgo"></button><button id="endno" class="g"></button></div></div>
@@ -157,13 +163,13 @@ function api(p,body,method){
  if(m!=="GET")_inf.set(k,pr);
  return pr
 }
-function labels(){$("n1").textContent="🎬 "+t("home");$("n2").textContent="⭐ "+t("prem");
+function labels(){$("n1").textContent="🎬 "+t("home");$("n2").textContent="⭐ "+t("prem");$("n4").textContent="👤 "+(ui==="ru"?"Профиль":"Profil");
  $("bclose").textContent=t("close");$("bnext").textContent=t("next");$("ui").value=ui}
 $("ui").onchange=e=>{ui=aud=e.target.value;try{localStorage.setItem("ui",ui)}catch(x){}labels();home()};
-function nav(i){["n1","n2","n3"].forEach((id,k)=>{const e=$(id);if(e)e.classList.toggle("on",i==k+1)})}
+function nav(i){["n1","n2","n3","n4"].forEach((id,k)=>{const e=$(id);if(e)e.classList.toggle("on",i==k+1)})}
 const fmtDur=Sched.fmtDur;
 
-async function home(){await home_();banners();try{tg.BackButton.hide()}catch(e){}}
+async function home(){await home_();banners();adPages();try{tg.BackButton.hide()}catch(e){}}
 /* Har qanday ekrandan (pleyer, sponsor, eshik oynasi, serial sahifasi, admin, Premium) bosh sahifaga qaytish */
 async function goHome(){
  try{if(getComputedStyle($("pl")).display!=="none")closePl()}catch(e){}
@@ -179,20 +185,67 @@ try{tg.BackButton.onClick(goHome)}catch(e){}
 const safeLink=l=>(typeof l==="string"&&/^https:\/\/[^\s<>"']+$/.test(l))?l:"";
 function openAd(l){const u=safeLink(l);if(!u)return;try{u.indexOf("https://t.me/")===0&&tg.openTelegramLink?tg.openTelegramLink(u):tg.openLink(u)}catch(e){}}
 function adEvent(id,kind,surface){try{if(!id)return;api("ad_event",{slot:String(id).slice(0,32),kind:kind,surface:surface||"banner"}).catch(()=>{})}catch(e){}}
-function bxHTML(b,extra){return b.map(x=>{const cls=`bx ${extra||""}`,a=`data-ad="${esc(x.id)}" data-link="${esc(safeLink(x.link))}"`;
+function bxHTML(b,extra,pl){return b.map(x=>{const cls=`bx ${extra||""}`,a=`data-ad="${esc(x.id)}" data-link="${esc(safeLink(x.link))}"${pl?` data-pl="${esc(pl)}"`:""}`;
  if(x.network==="image")return `<div class="${cls}" ${a}><img src="${esc(x.src)}" referrerpolicy="no-referrer" alt=""></div>`;
  if(x.network==="text")return `<div class="${cls} adt" ${a}>${x.src?`<img src="${esc(x.src)}" referrerpolicy="no-referrer" alt="">`:""}<div class="adb"><small class="mut">Reklama</small><b>${esc(x.title)}</b><p>${esc(x.text)}</p>${x.link&&x.cta?`<span class="adc">${esc(x.cta)}</span>`:""}</div></div>`;
+ if(x.network==="video")return (typeof x.video==="string"&&x.video.indexOf("/s/")===0)?`<div class="${cls}" ${a}><video src="${esc(x.video)}" muted playsinline loop autoplay preload="metadata"></video>${x.title?`<small class="mut" style="padding:4px 8px;display:block">${esc(x.title)}</small>`:""}</div>`:"";
+ if(x.network==="adsgram"||!x.html)return "";
  return `<div class="${cls}" ${a}><iframe sandbox="" referrerpolicy="no-referrer" srcdoc="${esc(x.html)}"></iframe></div>`}).join("")}
-document.addEventListener("click",e=>{const el=e.target.closest&&e.target.closest(".bx[data-ad]");if(!el)return;const l=el.getAttribute("data-link");if(l){adEvent(el.getAttribute("data-ad"),"click","banner");openAd(l)}});
+document.addEventListener("click",e=>{const el=e.target.closest&&e.target.closest(".bx[data-ad]");if(!el)return;const l=el.getAttribute("data-link"),pl=el.getAttribute("data-pl");if(l){adEvent(el.getAttribute("data-ad"),"click",pl?"pl_"+pl:"banner");openAd(l)}});
 const _seenAd=new Set();
-function trackAds(root){try{(root||document).querySelectorAll(".bx[data-ad]").forEach(el=>{const id=el.getAttribute("data-ad");if(id&&!_seenAd.has(id)){_seenAd.add(id);adEvent(id,"view","banner")}})}catch(e){}}
+function trackAds(root){try{(root||document).querySelectorAll(".bx[data-ad]").forEach(el=>{const id=el.getAttribute("data-ad"),pl=el.getAttribute("data-pl");
+ if(pl){if(!el._tr){el._tr=1;adEvent(id,"view","pl_"+pl)}return}      // v6.23 joylar: har ko'rsatilishda hisoblanadi (server chastota/limitni o'zi yuritadi)
+ if(id&&!_seenAd.has(id)){_seenAd.add(id);adEvent(id,"view","banner")}})}catch(e){}}
+/* ===== v6.23: Mini App reklama joylari v2 (10 joy). Har qanday xato reklamani yashiradi, ilovani buzmaydi. ===== */
+const AD2={res:{},fb:{},bpEvery:3,bpN:0,busy:false,sq:""};
+async function adLoad(pls){const out={};try{const r=await api("ads/placements?pl="+pls.join(","));const p=(r&&r.placements)||{};
+ for(const k of pls){const v=p[k];if(v&&Array.isArray(v.items)&&v.items.length){out[k]=v;AD2.res[k]=v;for(const id in (v.fallback||{}))AD2.fb[k+":"+id]=v.fallback[id]}else delete AD2.res[k]}}catch(e){for(const k of pls)delete AD2.res[k]}return out}
+function adBlock(pl,extra){try{const v=AD2.res[pl];if(!v||!v.items.length)return"";const h=bxHTML(v.items,extra||"",pl);return h?`<div class="adpl" data-adpl="${pl}">${h}</div>`:""}catch(e){return""}}
+document.addEventListener("error",e=>{try{const t=e.target,el=t&&t.closest&&t.closest(".bx[data-pl]");if(!el||t.tagName==="IFRAME")return;
+ const pl=el.getAttribute("data-pl"),id=el.getAttribute("data-ad"),fb=AD2.fb[pl+":"+id],par=el.parentNode;adEvent(id,"error","pl_"+pl);
+ if(fb&&!el._fb){const d=document.createElement("div");d.innerHTML=bxHTML([fb],"",pl);const n=d.firstChild;if(n&&par){n._fb=1;par.replaceChild(n,el);trackAds(par);return}}
+ el.remove()}catch(_){}},true);
+function adPlayer(){try{const b=$("plad");b.innerHTML="";adLoad(["player"]).then(r=>{const v=r.player;if(!v||$("pl").style.display!=="flex")return;
+ b.innerHTML=bxHTML(v.items.filter(x=>x.network!=="adsgram").slice(0,1),"","player");trackAds(b)}).catch(()=>{})}catch(e){}}
+async function adPages(){try{
+ if(AD2.busy||$("pl").style.display==="flex"||(typeof adBusy!=="undefined"&&adBusy))return;
+ if(++AD2.bpN%AD2.bpEvery)return;
+ AD2.busy=true;
+ const r=await adLoad(["between_pages"]);const v=r.between_pages;if(!v)return;
+ if(v.every_n)AD2.bpEvery=v.every_n;
+ const rest=v.items.filter(x=>x.network!=="adsgram"),ag=v.items.find(x=>x.network==="adsgram"&&x.block_id);
+ if(rest.length){const h=bxHTML(rest,"","between_pages");if(h){$("v").insertAdjacentHTML("afterbegin",`<div class="adpl" data-adpl="between_pages">${h}</div>`);trackAds($("v").firstChild)}}
+ else if(ag&&window.Adsgram){adEvent(ag.id,"view","pl_between_pages");
+  try{await Promise.race([window.Adsgram.init({blockId:String(ag.block_id)}).show(),new Promise((_,rej)=>setTimeout(()=>rej(new Error("adsgram timeout")),30000))])}catch(e){adEvent(ag.id,"error","pl_between_pages")}}
+ }catch(e){}finally{AD2.busy=false}}
+let HOME_L=[];
+function cardS(s){const bg=s.poster?`style="background-image:url('${esc(s.poster)}')"`:"",c=s.category||s.genre||"";
+ return `<div class="s ${s.poster?"has-img":""}" ${bg} onclick="open_(${s.id})">${c?`<span class="badge">${esc(c)}</span>`:""}<b>${esc(s[ui]||s.uz)}</b><small>${s.cnt}/${s.total} ${t("ep")}</small></div>`}
+let _sT=0;
+function searchRender(q){try{q=(q||"").trim().toLowerCase();const sr=$("sr"),mc=$("mainc");if(!sr||!mc)return;
+ if(!q){sr.innerHTML="";mc.style.display="";AD2.sq="";return}
+ mc.style.display="none";
+ const res=HOME_L.filter(x=>[x.uz,x.ru,x.en,x.category,x.genre].filter(Boolean).join(" ").toLowerCase().includes(q));
+ const v=AD2.res.search,en=(v&&v.every_n)||5;let k=0;
+ let h=`<div class="pad"><h3>🔎 ${res.length}</h3></div>`;
+ if(res.length){h+=`<div class="grid">${res.map((x,i)=>{let a="";if(v&&(i+1)%en===0&&k<v.items.length)a=bxHTML([v.items[k++]],"wide","search");return cardS(x)+a}).join("")}</div>`;
+  if(v&&k===0)h+=adBlock("search")}
+ else h+=`<p class="pad mut">${t("soon")}</p>`+adBlock("search");
+ sr.innerHTML=h;if(AD2.sq!==q){AD2.sq=q;trackAds(sr)}}catch(e){}}
+function onSearch(v){clearTimeout(_sT);_sT=setTimeout(()=>searchRender(v),350)}
+async function profile(){nav(4);try{tg.BackButton.show()}catch(e){}
+ try{me=await api("me")}catch(e){}
+ await adLoad(["profile"]);
+ $("v").innerHTML=`<div class="pad"><button onclick="goHome()" style="margin-bottom:8px">🏠 ← ${t("home")}</button><h2>👤 ${esc(me.name||"")}</h2>
+  <div class="card">ID: ${esc(me.id)}<br>${me.premium?`⭐ Premium · ${new Date(me.until*1000).toLocaleDateString()}`:(ui==="ru"?"Бесплатный доступ":"Bepul tarif")}</div></div>${adBlock("profile")}`;
+ trackAds($("v"));adPages()}
 async function banners(){
  try{const b=await api("banners");if(!b.length)return;
   $("v").insertAdjacentHTML("afterbegin",`<div id="bn">${bxHTML(b)}</div>`);trackAds($("bn"))}catch(e){}}
 async function home_(){
  nav(1);
  try{
-  const [L,dubs,cats,lb]=await Promise.all([api("series"),api("dubs").catch(()=>[]),api("categories").catch(()=>[]),api("banners?pos=list").catch(()=>[])]);
+  const [L,dubs,cats,lb]=await Promise.all([api("series"),api("dubs").catch(()=>[]),api("categories").catch(()=>[]),api("banners?pos=list").catch(()=>[]),adLoad(["home_top","home_bottom","list_between","search"])]);HOME_L=L;
   let h="";
   if(dubs.length){
    h+=`<div class="pad"><h3>${t("mydubs")}</h3></div><div class="grid">${dubs.map(d=>`
@@ -208,8 +261,10 @@ async function home_(){
   const catNames=[];
   cats.forEach(c=>{const nm=c[ui]||c.uz;if(nm&&!catNames.includes(nm))catNames.push(nm)});
   L.forEach(s=>{const c=s.category||s.genre;if(c&&!catNames.includes(c))catNames.push(c)});
+  let _lbk=0;
   const filtered=selCat?L.filter(s=>(s.category||s.genre||"").toLowerCase()===selCat.toLowerCase()):L;
   if(L.length||catNames.length){
+   h+=`<div class="pad"><input id="q" class="srch" type="search" autocomplete="off" placeholder="🔎 ${ui==="ru"?"Поиск":"Qidiruv"}" oninput="onSearch(this.value)"></div><div id="sr"></div><div id="mainc">`;
    h+=`<div class="pad"><h3>${t("cat")}</h3></div>`;
    if(catNames.length){
     h+=`<div class="cats"><button class="${!selCat?"on":""}" onclick="selCat='';home()">${t("all")}</button>${catNames.map(c=>`<button class="${selCat===c?"on":""}" onclick="selCat='${esc(c).replace(/'/g,"&#39;")}';home()">${esc(c)}</button>`).join("")}</div>`;
@@ -217,15 +272,18 @@ async function home_(){
    h+=filtered.length?`<div class="grid">${filtered.map((s,i)=>{
     const bg=s.poster?`style="background-image:url('${esc(s.poster)}')"`:``;
     const catTxt=s.category||s.genre||"";
-    const ad=(lb.length&&(i===3||i===9))?bxHTML([lb[(i===3?0:1)%lb.length]],"wide"):"";      // katalog orasida: 4-va 10-kartadan keyin
+    let ad=(lb.length&&(i===3||i===9))?bxHTML([lb[(i===3?0:1)%lb.length]],"wide"):"";      // katalog orasida: 4-va 10-kartadan keyin (eski reklama o'zgarishsiz)
+    try{const v2=AD2.res.list_between,en=(v2&&v2.every_n)||0;if(!ad&&v2&&en&&(i+1)%en===0&&_lbk<v2.items.length)ad=bxHTML([v2.items[_lbk++]],"wide","list_between")}catch(e){}
     return `<div class="s ${s.poster?"has-img":""}" ${bg} onclick="open_(${s.id})">
      ${catTxt?`<span class="badge">${esc(catTxt)}</span>`:""}
      <b>${esc(s[ui]||s.uz)}</b>
      <small>${s.cnt}/${s.total} ${t("ep")}</small>
     </div>${ad}`;
    }).join("")}</div>`:`<p class="pad mut">${t("soon")}</p>`;
+   h+=`</div>`;
   }
-  $("v").innerHTML=h||`<p class="pad mut">${t("soon")}</p>`;
+  h=adBlock("home_top")+h+adBlock("home_bottom");
+  $("v").innerHTML=h||`<p class="pad mut">${t("soon")}</p>`;trackAds($("v"));
  }catch(e){$("v").innerHTML=`<p class="pad mut">${t("err")}</p>`}
 }
 
@@ -241,7 +299,7 @@ async function delDub(id){
 
 async function open_(id){
  overlay(false);try{tg.BackButton.show()}catch(e){}
- const [s,db_]=await Promise.all([api("series/"+id),api("banners?pos=detail").catch(()=>[])]);cur=s;
+ const [s,db_]=await Promise.all([api("series/"+id),api("banners?pos=detail").catch(()=>[]),adLoad(["detail","below_desc"])]);cur=s;
  const langs=[...new Set(s.episodes.flatMap(e=>e.langs))];if(!langs.includes(aud)&&langs.length)aud=langs[0];
  const cat=s.category||s.genre||"";
  const desc=s["desc_"+ui]||s.desc_uz||s.desc_ru||"";
@@ -251,13 +309,15 @@ async function open_(id){
   <h2>${esc(s[ui]||s.uz)}</h2>
   ${cat?`<span class="badge">${esc(cat)}</span>`:""}
   ${desc?`<p class="mut">${esc(desc)}</p>`:""}
+  ${adBlock("below_desc")}
   <p class="mut">${t("free")}</p>
   <div class="chips">${t("audio")}: ${["uz","ru"].filter(l=>langs.includes(l)).map(l=>`<button class="${l==aud?"on":""}" onclick="aud='${l}';open_(${id})">${l.toUpperCase()}</button>`).join(" ")}</div>
   <h3>${t("eps")}</h3>
   <div class="eps">${Array.from({length:Math.max(s.total,...s.episodes.map(e=>e.ep),0)},(_,i)=>{const n=i+1,e=s.episodes.find(x=>x.ep==n),ok=e&&e.langs.includes(aud);
   return `<button ${ok?"":"disabled"} onclick="play(${n})">${e&&e.vip?"👑 ":""}${String(n).padStart(2,"0")}</button>`}).join("")}</div>
   ${bxHTML(db_)}
- </div>`;
+  ${adBlock("detail")}
+ </div>`;trackAds($("v"));adPages();
 }
 
 /* ===== Pleyer: reklama joylari (boshida/o'rtasida/oxirida/pauza) va tez boshlanish ===== */
@@ -337,7 +397,7 @@ async function startPlayer(r,hasNext,playKey){
  $("bnext").style.display=hasNext&&hasNextEp()?"":"none";
  curPlayKey=playKey||"";
  const v=$("vid");v.pause();
- $("pl").style.display="flex";showOv();try{if(tg.requestFullscreen&&!tg.isFullscreen)tg.requestFullscreen()}catch(e){}
+ $("pl").style.display="flex";adPlayer();showOv();try{if(tg.requestFullscreen&&!tg.isFullscreen)tg.requestFullscreen()}catch(e){}
  $("tc").textContent=`0:00 / ${fmtDur(srvDur)}`;
  // Tezlik: video reklama davomida fonda yuklanadi (preload) — reklamadan keyin darrov boshlanadi
  v.preload="auto";v.src=r.url;try{v.load()}catch(e){}
@@ -509,6 +569,7 @@ function cardPay(plan){
  $("cd_s").onclick=()=>{el.style.display="none";try{tg.openTelegramLink(`https://t.me/${cardI.bot}?start=pay_${plan}`)}catch(e){window.open(`https://t.me/${cardI.bot}?start=pay_${plan}`,"_blank")}};
 }
 async function premium(){nav(2);try{tg.BackButton.show()}catch(e){}me=await api("me");try{cardI=await api("card")}catch(e){cardI=null}let rf={link:"",count:0,days:0};try{rf=await api("ref")}catch(e){}
+ await adLoad(["premium"]);
  $("v").innerHTML=`<div class="pad"><button onclick="goHome()" style="margin-bottom:8px">🏠 ← ${t("home")}</button><h2>⭐ Premium</h2><p class="mut">${t("noads")}</p>
  ${me.premium?`<div class="card">${t("active")}${new Date(me.until*1000).toLocaleDateString()}</div>`:""}
  ${Object.entries(cfg.plans||{}).map(([k,p])=>`<div class="card"><b>${t(k)||k}</b><div class="price">${p.stars} ⭐</div>
@@ -516,7 +577,7 @@ async function premium(){nav(2);try{tg.BackButton.show()}catch(e){}me=await api(
  ${cardI&&cardI.plans&&cardI.plans[k]?`<button onclick="cardPay('${k}')">💳 ${t("g_card")} · ${cardI.plans[k].sum.toLocaleString("ru-RU")} ${t("som")}</button>`:""}</div>`).join("")}
  <div class="card"><b>🎁 ${t("ref")}</b><p class="mut">${t("refd").replace("{d}",rf.days)}</p>
  <p class="mut">${t("inv")}: ${rf.count}</p>
- <button class="gb" onclick="tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent('${rf.link}'))">${t("share")}</button></div></div>`}
+ <button class="gb" onclick="tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent('${rf.link}'))">${t("share")}</button></div></div>${adBlock("premium")}`;trackAds($("v"));adPages()}
 async function buy(plan){try{const r=await api("invoice",{plan});tg.openInvoice(r.link,async s=>{
  if(s==="paid"){tg.showAlert(t("paid"));me=await api("me");premium()}})}catch(e){tg.showAlert(t("err"))}}
 
@@ -775,6 +836,9 @@ async function previewAd(f){
  catch(e){tg.showAlert("❌ "+e.message)}}
 function adminExtras(){
  $("v").insertAdjacentHTML("afterbegin",`<div class="pad"><div class="card qm" id="qmon">⚙️ Navbat yuklanmoqda...</div>
+  <div class="card"><b>📣 Mini App reklama platformalari (v2)</b>
+   <small class="mut">Eski reklama kodlari (pastdagi «Reklama joylari» va Adsgram block ID) o'zgarmaydi; bu yerda ularga TEGILMAYDI. Har o'zgarishdan oldin avtomatik zaxira olinadi.</small>
+   <div id="apc_b" class="qm">Yuklanmoqda...</div></div>
   <div class="card"><b>📣 Reklama joylari</b>
    <small class="mut">Joy turlari: pre (boshida) · mid (o'rtasida: at_sec yoki every_sec) · post (oxirida) · pause · banner (bosh sahifa tepasi) · list (katalog orasida) · detail (serial sahifasi).
    Tarmoq: video (o'z sponsor videongiz — server majburlaydi), adsgram, html (reklama kodi), image. "required":true — ko'rsatilmaguncha video ochilmaydi.</small>
@@ -790,8 +854,47 @@ function adminExtras(){
    <div class="row"><button class="gb" onclick="saveBotAds()">💾 Saqlash</button><button onclick="loadStats()">📊 Statistika</button><button onclick="loadAudit()">🛡 Audit</button></div>
    <div class="qm" id="bam"></div><div class="qm" id="ast"></div>
   </div></div>`);
- loadAds();loadBotAds();pollQueue();clearInterval(qT);qT=setInterval(pollQueue,4000);
+ loadAdp();loadAds();loadBotAds();pollQueue();clearInterval(qT);qT=setInterval(pollQueue,4000);
 }
+
+/* ===== v6.23: Mini App reklama platformalari boshqaruvi ===== */
+let ADP=null;
+const ADP_ITEM_TEMPLATE=[{id:"banner1",platform:"own",placements:["home_top","home_bottom"],enabled:true,priority:50,weight:1,start:"",end:"",title:"Sarlavha",text:"Matn",cta:"Ochish",src:"https://example.com/rasm.jpg",link:"https://example.com"}];
+const ADP_PLAT_TEMPLATE=[{id:"own",network:"text",enabled:true,priority:10,label:"O'z reklamam",params:{}}];
+async function loadAdp(){try{ADP=await api("admin/adplat?days=7");renderAdp()}catch(e){const b=$("apc_b");if(b)b.textContent="❌ "+e.message}}
+function renderAdp(){const b=$("apc_b");if(!b||!ADP)return;const c=ADP.config,L=ADP.legacy||{slots:[]};
+ const pr=ADP.placements.map(p=>{const v=c.placements[p.id]||{};return `<tr><td>${esc(p.label)}</td><td><input type="checkbox" id="ap_${p.id}_e" ${v.enabled?"checked":""}></td>
+  <td><input type="number" min="0" max="5" id="ap_${p.id}_count" value="${v.count}"></td><td><input type="number" min="0" max="50" id="ap_${p.id}_every_n" value="${v.every_n}"></td>
+  <td><input type="number" min="0" max="86400" id="ap_${p.id}_min_gap_s" value="${v.min_gap_s}"></td><td><input type="number" min="0" max="200" id="ap_${p.id}_user_cap_day" value="${v.user_cap_day}"></td></tr>`}).join("");
+ const pl=c.platforms.map(p=>`<tr><td>${esc(p.id)}<br><small class="mut">${esc(p.network)}${ADP.down.includes(p.id)?" · ⛔ vaqtincha o'chgan (xatolar)":""}</small></td>
+  <td><input type="checkbox" id="app_${esc(p.id)}_e" ${p.enabled?"checked":""}></td><td><input type="number" min="0" max="1000" id="app_${esc(p.id)}_pr" value="${p.priority}"></td></tr>`).join("");
+ const st=ADP.stats.map(r=>`<tr><td>${esc(r.item)}</td><td>${esc(r.platform)}</td><td>${esc(r.placement)}</td><td>${r.view}</td><td>${r.click}</td><td>${r.ctr}%</td><td>${r.error}</td><td>${esc(r.status)}</td></tr>`).join("");
+ const bp=Object.entries(ADP.by_placement).map(([k,v])=>`${esc(k)}: 👁 ${v.view} · 👆 ${v.click} · CTR ${v.ctr}% · ⚠️ ${v.error}`).join("<br>");
+ const lg=(L.slots||[]).map(x=>`<div>${esc(x.id)} · ${esc(x.network)}/${esc(x.position)} ${x.block_id?("· block "+esc(x.block_id)):""} <button onclick="adpLegacy('${esc(x.id)}',${x.enabled?"false":"true"})">${x.enabled?"✅ yoniq":"⏸ o'chiq"}</button></div>`).join("");
+ const bk=(ADP.backups||[]).map(x=>`<div>#${x.id} · ${new Date(x.ts*1000).toLocaleString()} · ${esc(x.reason||"")} <button onclick="adpRestore(${x.id})">↩️ qaytarish</button></div>`).join("");
+ b.innerHTML=`<label><input type="checkbox" id="ap_on" ${c.enabled?"checked":""}> Barcha Mini App reklamalari yoqilgan (o'chirilsa — hammasi vaqtincha o'chadi; Premium/admin hech qachon ko'rmaydi)</label>
+  <b>Joylar</b><table class="apt"><tr><th>Joy</th><th>Yoq</th><th>Soni</th><th>Har N</th><th>Oraliq s</th><th>Kuniga</th></tr>${pr}</table>
+  <small class="mut">Soni = shu joydagi bannerlar (0–5). Har N = ro'yxat/qidiruv/sahifa chastotasi. Oraliq = bir foydalanuvchiga ketma-ket ko'rsatish orasidagi soniyalar. Kuniga = bir foydalanuvchiga kunlik limit (0 = cheksiz).</small>
+  <b>Platformalar</b><table class="apt"><tr><th>Platforma</th><th>Yoq</th><th>Ustuvorlik</th></tr>${pl||"<tr><td colspan=3>Hali yo'q</td></tr>"}</table>
+  <small class="mut">Ustuvorlik kichik = oldin. Platforma ishlamasa boshqasi avtomatik o'rin oladi.</small>
+  <details><summary>Platformalar (JSON: qo'shish/olib tashlash, params)</summary><textarea id="ap_pj" rows="6" spellcheck="false"></textarea><button onclick="$('ap_pj').value=JSON.stringify(ADP_PLAT_TEMPLATE,null,1)">Namuna</button></details>
+  <details open><summary>Reklamalar (JSON: matn, rasm, video, havola, sana, ustuvorlik)</summary><textarea id="ap_ij" rows="10" spellcheck="false"></textarea>
+  <button onclick="$('ap_ij').value=JSON.stringify(ADP_ITEM_TEMPLATE,null,1)">Namuna</button></details>
+  <small class="mut">Sanalar Toshkent vaqti: YYYY-MM-DD yoki YYYY-MM-DD HH:MM. Video: network=video platformasi va "file" — pastdagi sponsor video yuklash bilan yuklangan nom. Adsgram faqat between_pages joyida.</small>
+  <div class="row"><button class="gb" onclick="adpSave()">💾 Saqlash</button><button onclick="loadAdp()">🔄 Yangilash</button></div><div class="qm" id="ap_m"></div>
+  <b>📊 Statistika (7 kun)</b><div class="qm">${bp||"Ma'lumot yo'q"}</div>
+  <table class="apt"><tr><th>Reklama</th><th>Platforma</th><th>Joy</th><th>👁</th><th>👆</th><th>CTR</th><th>⚠️</th><th>Holat</th></tr>${st}</table>
+  <b>🗂 Eski (v6.21) reklama kodlari — faqat yoqish/o'chirish</b><div class="qm">${L.adsgram_block_id?("Adsgram block ID: "+esc(L.adsgram_block_id)+"<br>"):""}${lg||"Eski slotlar yo'q"}</div>
+  <b>💾 Zaxiralar</b><div class="qm">${bk||"Hali yo'q"}</div>`;
+ $("ap_pj").value=JSON.stringify(c.platforms,null,1);$("ap_ij").value=JSON.stringify(c.items,null,1)}
+function adpCollect(){const c=JSON.parse(JSON.stringify(ADP.config));c.enabled=$("ap_on").checked;
+ for(const p of ADP.placements){const v=c.placements[p.id];v.enabled=$("ap_"+p.id+"_e").checked;for(const f of ["count","every_n","min_gap_s","user_cap_day"])v[f]=parseInt($("ap_"+p.id+"_"+f).value||"0",10)||0}
+ const pj=JSON.parse($("ap_pj").value||"[]");
+ for(const p of pj){const e=$("app_"+p.id+"_e"),r=$("app_"+p.id+"_pr");if(e)p.enabled=e.checked;if(r&&r.value!=="")p.priority=parseInt(r.value,10)||0}
+ c.platforms=pj;c.items=JSON.parse($("ap_ij").value||"[]");return c}
+async function adpSave(){try{const r=await api("admin/adplat",{config:adpCollect()});$("ap_m").innerHTML=(r.errors&&r.errors.length?"⚠️ "+r.errors.map(esc).join("<br>")+"<br>":"")+`✅ Saqlandi (zaxira #${r.backup})`;await loadAdp()}catch(e){$("ap_m").textContent="❌ "+e.message}}
+async function adpRestore(id){if(!confirm("Zaxira #"+id+" qaytarilsinmi? Joriy holat avval zaxiralanadi."))return;try{await api("admin/adplat/restore",{id:id,scope:"all"});await loadAdp()}catch(e){tg.showAlert("❌ "+e.message)}}
+async function adpLegacy(id,en){try{await api("admin/adplat/legacy",{id:id,enabled:en});await loadAdp()}catch(e){tg.showAlert("❌ "+e.message)}}
 async function loadBotAds(){try{const r=await api("admin/botads");$("baj").value=JSON.stringify(JSON.parse(r.raw||"[]"),null,1)}catch(e){}}
 async function saveBotAds(force){try{const r=await api("admin/botads",{raw:$("baj").value,force:!!force});
  $("bam").innerHTML=r.ok?`✅ Saqlandi: ${r.saved} ta`+(r.errors.length?`<br>⚠️ ${r.errors.map(esc).join("<br>")}`:""):`❌ ${r.errors.map(esc).join("<br>")}<br><button class="db" onclick="saveBotAds(true)">Baribir saqlash (to'g'rilarini)</button>`}catch(e){$("bam").textContent="❌ "+e.message}}

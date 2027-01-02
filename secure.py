@@ -358,6 +358,7 @@ def safe_filename(name: str, default: str = "file", max_len: int = 80) -> str:
     name = re.sub(r"[\x00-\x1f\x7f]", "", name)
     name = re.sub(r"[^\w .()\-]", "_", name, flags=re.UNICODE).strip(" .")
     name = re.sub(r"\.{2,}", ".", name)
+    name = name.lstrip("-. ")                 # v6.23: '-i'/'--exec=...' kabi nom buyruq opsiyasi sifatida talqin qilinmasin
     return (name[:max_len] or default)
 
 

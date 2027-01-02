@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 import ads
+import adplat
 import botads
 import secure
 import jobs
@@ -596,7 +597,11 @@ async def play_dub(body: dict, x_init_data: str = Header("")):
     u = auth(x_init_data)
     if await _fsub_missing(u["id"]):
         raise HTTPException(403, "subscribe")
-    d = db.get_dub(int(body["id"]))
+    try:
+        did = int(body.get("id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "id")
+    d = db.get_dub(did)
     if not d or not Path(d["path"]).exists():
         raise HTTPException(404)
     if d["user_id"] != u["id"] and not cfg.is_admin(u["id"]):
@@ -1058,6 +1063,86 @@ async def banners(pos: str = "banner", x_init_data: str = Header("")):
     return [b for b in plan["banner"] if b["position"] == pos and b["network"] in ("image", "html", "text")]
 
 
+@app.get("/api/ads/placements")
+async def ads_placements(pl: str = "", x_init_data: str = Header("")):
+    """v6.23: Mini App reklama joylari (bir sahifa uchun bir nechta). Premium/admin/xato -> bo'sh: Mini App har doim normal ishlaydi."""
+    u = auth(x_init_data)
+    try:
+        names = [x for x in pl.split(",") if x][:10] or list(adplat.PLACEMENTS)
+        premium, admin = db.is_premium(u["id"]), cfg.is_admin(u["id"])
+        if premium or admin:
+            return {"placements": {}}
+        states = {n: dict(db.mini_ad_get(u["id"], n) or {}) for n in names if n in adplat.PLACEMENTS}
+        res = adplat.select_many(adplat.load(), names, premium=False, admin=False, states=states, day=_today())
+        for r in res.values():
+            for it in r["items"] + list(r["fallback"].values()):
+                if it.get("network") == "video" and it.get("file"):
+                    it["video"] = f"/s/{ads.make_media_token(SECRET, u['id'], it['file'])}"
+        return {"placements": res}
+    except Exception:  # noqa: BLE001
+        logging.getLogger("api").warning("reklama joylari olinmadi", exc_info=True)
+        return {"placements": {}}
+
+
+def _adplat_admin_view(days: int = 7) -> dict:
+    cfgd = adplat.load()
+    since = (datetime_now_tz() - timedelta(days=max(1, min(90, days)) - 1)).strftime("%Y-%m-%d")
+    raw = [{"ad": r["ad_id"], "surface": r["surface"], "kind": r["kind"], "n": r["n"]} for r in db.ad_stats(since) if r["surface"].startswith("pl_")]
+    rows = adplat.status_rows(cfgd, raw)
+    per_pl: dict = {}
+    for r in rows:
+        for pn in str(r["placement"]).split(","):
+            a = per_pl.setdefault(pn, {"view": 0, "click": 0, "error": 0})
+            for k in ("view", "click", "error"):
+                a[k] += r[k]
+    for a in per_pl.values():
+        a["ctr"] = round(100 * a["click"] / a["view"], 2) if a["view"] else 0.0
+    return {"config": cfgd, "placements": [{"id": p, "label": adplat.PLACEMENT_LABEL[p]} for p in adplat.PLACEMENTS], "networks": list(adplat.NETWORKS),
+            "legacy": adplat.legacy_view(), "backups": [dict(b) for b in db.ad_backup_list(15)], "stats": rows, "by_placement": per_pl, "since": since,
+            "down": [p["id"] for p in cfgd["platforms"] if adplat.platform_down(p["id"])]}
+
+
+@app.get("/api/admin/adplat")
+async def admin_adplat_get(days: int = 7, x_init_data: str = Header("")):
+    admin_auth(x_init_data)
+    adplat.ensure_baseline_backup()
+    return _adplat_admin_view(days)
+
+
+@app.post("/api/admin/adplat")
+async def admin_adplat_set(body: dict, x_init_data: str = Header("")):
+    a = admin_auth(x_init_data)
+    cfgd, errors, bid = adplat.save(body.get("config") if body.get("config") is not None else body.get("raw") or {}, a["id"], "admin")
+    for it in cfgd["items"]:
+        if it["network"] == "video" and not (_ad_dir() / f"{it['file']}.mp4").exists():
+            errors.append(f"{it['id']}: '{it['file']}' reklama fayli yuklanmagan")
+    secure.audit(a["id"], "adplat_save", f"backup#{bid}", f"platforms={len(cfgd['platforms'])} items={len(cfgd['items'])} errors={len(errors)}")
+    return {"ok": not errors, "errors": errors, "backup": bid, "config": cfgd}
+
+
+@app.post("/api/admin/adplat/restore")
+async def admin_adplat_restore(body: dict, x_init_data: str = Header("")):
+    a = admin_auth(x_init_data)
+    ok = adplat.restore(int(body.get("id") or 0), a["id"], str(body.get("scope") or "all"))
+    secure.audit(a["id"], "adplat_restore", str(body.get("id")), str(body.get("scope") or "all"), ok)
+    if not ok:
+        raise HTTPException(404, "zaxira topilmadi")
+    return {"ok": True}
+
+
+@app.post("/api/admin/adplat/legacy")
+async def admin_adplat_legacy(body: dict, x_init_data: str = Header("")):
+    a = admin_auth(x_init_data)
+    sid = str(body.get("id") or "")
+    if not ads._ID.match(sid):
+        raise HTTPException(400, "invalid")
+    ok = adplat.legacy_toggle(sid, bool(body.get("enabled")), a["id"])
+    secure.audit(a["id"], "adplat_legacy_toggle", sid, str(bool(body.get("enabled"))), ok)
+    if not ok:
+        raise HTTPException(404, "slot topilmadi")
+    return {"ok": True}
+
+
 @app.get("/api/admin/queue")
 async def admin_queue(x_init_data: str = Header("")):
     admin_auth(x_init_data)
@@ -1160,14 +1245,29 @@ async def ad_event(body: dict, x_init_data: str = Header("")):
     if not ok:
         return {"ok": False}
     sid, kind = str(body.get("slot") or ""), str(body.get("kind") or "")
-    surface = str(body.get("surface") or "app")[:12]
-    if kind not in ("view", "click") or not ads._ID.match(sid) or not re.match(r"^[a-z_]{1,12}$", surface):
+    full_surface = str(body.get("surface") or "app")[:24]
+    surface = full_surface[:12]                         # eski (v6.21) yo'l: 12 belgi
+    if kind not in ("view", "click", "error") or not ads._ID.match(sid) or not re.match(r"^[a-z_]{1,20}$", full_surface):
         raise HTTPException(400, "invalid")
     if db.is_premium(u["id"]) or cfg.is_admin(u["id"]):
         return {"ok": True, "counted": False}
+    if full_surface.startswith("pl_"):                  # v6.23: yangi (platforma/joy) reklamasi
+        acfg = adplat.load()
+        item = next((i for i in acfg["items"] if i["id"] == sid and i["enabled"]), None)
+        place = full_surface[3:]
+        if (not item or place not in item["placements"] or not acfg.get("enabled", True)
+                or not (acfg["placements"].get(place) or {}).get("enabled")):
+            return {"ok": True, "counted": False}
+        surface = full_surface
+        db.ad_stat_inc(_today(), sid, surface, kind)
+        if kind == "error":
+            adplat.report_error(item["platform"])
+        elif kind == "view":
+            db.mini_ad_mark(u["id"], place, _today(), int(time.time()))
+        return {"ok": True, "counted": True}
     if not any(x["id"] == sid and x["enabled"] for x in _effective_slots()):
         return {"ok": True, "counted": False}
-    db.ad_stat_inc(_today(), sid, "app_" + surface, kind)
+    db.ad_stat_inc(_today(), sid, "app_" + surface[:12], kind)
     return {"ok": True, "counted": True}
 
 

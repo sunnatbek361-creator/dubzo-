@@ -131,7 +131,7 @@ def _v611_voice_policy(scope, mgr, alias, infos):
         log.warning("v6.11 ovoz siyosati ishlamadi", exc_info=True)
 
 
-def _sync_characters(scope, alias, plan):
+def _sync_characters(scope, alias, plan, events=None, episode=0):
     if not alias:
         return
     try:
@@ -145,8 +145,22 @@ def _sync_characters(scope, alias, plan):
             row = characters.get(int(k[1:])) or {}
             src = row.get("voice_assignment_source") if row.get("voice_assignment_source") == "inherited_probable" else \
                 dubvoice.assignment_label(b.source if b else "auto", "uncertain" if row.get("speaker_uncertain") and (b and b.gender == "neutral") else "", b.gender if b else "")
-            characters.sync_voice(int(k[1:]), voice.ref, b.gender if b else "neutral", b.confidence if b else 0.0,
+            # v6.23: DOIMIY ovoz — chaqiruv vaqtincha zaxira ovozni (voice) emas, bog'langan (binding) ovozni yozadi
+            ref = b.voice_ref if b else voice.ref
+            try:
+                import charprofile          # sync_voice'dan OLDIN: avvalgi holat bilan solishtirib "selected/admin_change" tarixini yozadi
+                prov = ref.split(":", 1)[0]
+                p_obj = mgr.providers.get(prov)
+                charprofile.record_voice(int(k[1:]), prov, ref.split(":", 1)[-1], (p_obj.cache_salt() if p_obj else ""), episode, src)
+            except Exception as e:  # noqa: BLE001
+                log.warning("profil yozilmadi: %s", type(e).__name__)
+            characters.sync_voice(int(k[1:]), ref, b.gender if b else "neutral", b.confidence if b else 0.0,
                                   bool(b and b.source == "admin"), source=src)
+        if events:
+            import charprofile
+            models = {n: (p.cache_salt() or "") for n, p in mgr.providers.items()}
+            sid = int(scope[7:]) if scope.startswith("series:") and scope[7:].isdigit() else 0
+            charprofile.record_manager_events(sid, episode, events, models)
     except Exception as e:  # noqa: BLE001
         log.warning("personaj ovozini yozib bo'lmadi: %s", type(e).__name__)
 
@@ -303,7 +317,7 @@ def synthesize(texts, genders, speakers, spk_hz, hints, speech_durs, target, wd:
         db.set_setting("last_tts_report", LAST_REPORT["text"])
     except Exception:
         pass
-    _sync_characters(scope, alias, res.plan)
+    _sync_characters(scope, alias, res.plan, getattr(res, "events", None), episode)
     try:                                                   # v6.22: personaj/jins/ovoz tayinlash validatsiyasi (yozuvlar workdir/voice_assignment.json)
         import voiceassign
         paths.assignment = voiceassign.run(video_id, infos, res.plan, lines, alias, admin_applied, wd)

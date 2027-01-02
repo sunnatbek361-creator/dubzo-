@@ -81,10 +81,19 @@ class BindingTests(unittest.TestCase):
     def test_unverified_neutral_binding_upgrades_with_confident_verdict(self):
         b = MemoryBindings()
         p = prov("male", "female", "neutral")
-        mk([p], {}, bindings=b).plan("series:1", {"c1": info("uncertain")}, "uz", {"c1": 100})
-        self.assertEqual(b.get("series:1", "c1").source, "auto")
-        pl = mk([p], {}, bindings=b).plan("series:1", {"c1": info("female")}, "uz", {"c1": 100})
+        # v6.23: serial personaji (series:N + c<id>) ovozi doimiy — bu qoida avatar/oddiy scope uchun.
+        mk([p], {}, bindings=b).plan("avatar:1", {"c1": info("uncertain")}, "uz", {"c1": 100})
+        self.assertEqual(b.get("avatar:1", "c1").source, "auto")
+        pl = mk([p], {}, bindings=b).plan("avatar:1", {"c1": info("female")}, "uz", {"c1": 100})
         self.assertEqual(pl["c1"][0].gender, "female")
+
+    def test_series_neutral_binding_stays_permanent_v623(self):
+        b = MemoryBindings()
+        p = prov("male", "female", "neutral")
+        mk([p], {}, bindings=b).plan("series:1", {"c1": info("uncertain")}, "uz", {"c1": 100})
+        first = b.get("series:1", "c1").voice_ref
+        mk([p], {}, bindings=b).plan("series:1", {"c1": info("female")}, "uz", {"c1": 100})
+        self.assertEqual(b.get("series:1", "c1").voice_ref, first)
 
     def test_verified_fallback_only_same_gender_and_binding_untouched(self):
         b = MemoryBindings()

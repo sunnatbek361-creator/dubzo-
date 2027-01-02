@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.env
+*.db
+*.mp4
+data/
+storage/
+tts_cache/
+.git/
+.venv/
+tests/
+*.md
